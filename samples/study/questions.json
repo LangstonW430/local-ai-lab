@@ -1,0 +1,7 @@
+[
+ {"id": "01", "question": "What animal is on the Quillmarsh Lantern Society's emblem?", "answer": "newt", "variants": ["a brass newt"], "type": "text", "document": "quillmarsh-handbook.md", "page": 1},
+ {"id": "02", "question": "How many supervised night walks must a Wick complete to become a Glasswright?", "answer": "17", "variants": [], "type": "number", "document": "quillmarsh-handbook.md", "page": 2},
+ {"id": "03", "question": "What oil do the society's lanterns burn?", "answer": "tansy-seed oil", "variants": ["pressed tansy-seed oil", "tansy seed", "tansy oil"], "type": "text", "document": "quillmarsh-handbook.md", "page": 3},
+ {"id": "04", "question": "What is the last walker in a walking party called?", "answer": "Tallyman", "variants": [], "type": "text", "document": "quillmarsh-handbook.md", "page": 4},
+ {"id": "05", "question": "May a Keeper of Flames serve two terms in a row?", "answer": "no", "variants": [], "type": "yesno", "document": "quillmarsh-handbook.md", "page": 5}
+]
