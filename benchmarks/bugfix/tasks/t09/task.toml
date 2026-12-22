@@ -1,0 +1,6 @@
+id = "t09"
+split = "tune"
+difficulty = "medium"
+category = "numbers sorted as text"
+visible_tests = 2
+hidden_tests = 5
