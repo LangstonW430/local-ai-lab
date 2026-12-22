@@ -1,0 +1,6 @@
+#!/bin/sh
+root="$(git rev-parse --show-toplevel)"
+if [ -x "$root/.venv/Scripts/python.exe" ]; then
+    exec "$root/.venv/Scripts/python.exe" "$root/scripts/attribution.py" commit-msg "$@"
+fi
+exec uv run --no-project --python 3.12 python "$root/scripts/attribution.py" commit-msg "$@"
