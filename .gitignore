@@ -1,0 +1,12 @@
+# Secrets and local config
+.env
+lab.toml
+
+# Results, posting text and transcripts
+*.db
+data/
+transcripts/
+
+# Python
+__pycache__/
+.venv/
