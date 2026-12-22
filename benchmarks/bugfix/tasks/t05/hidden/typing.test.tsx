@@ -34,7 +34,7 @@ test("keeps the answer for what is in the box when replies arrive out of order",
   await latest("dune").done();
   await latest("du").done();
   assert.deepEqual(titles(), ["About dune"]);
-  assert.equal(screen.queryByText("Searching"), null);
+  assert.equal(Boolean(screen.queryByText("Searching")), false);
 });
 
 test("copes with deleting letters", async () => {
@@ -54,7 +54,7 @@ test("stays empty once the box is cleared", async () => {
   await type("");
   await latest("ulys").done();
   assert.deepEqual(titles(), []);
-  assert.equal(screen.queryByText("Searching"), null);
+  assert.equal(Boolean(screen.queryByText("Searching")), false);
 });
 
 test("is not spoiled by a late failure", async () => {
@@ -65,7 +65,7 @@ test("is not spoiled by a late failure", async () => {
   await latest("mary").done();
   await latest("ma").fail();
   assert.deepEqual(titles(), ["About mary"]);
-  assert.equal(screen.queryByRole("alert"), null);
+  assert.equal(Boolean(screen.queryByRole("alert")), false);
 });
 
 test("still shows results for replies that arrive in order", async () => {
