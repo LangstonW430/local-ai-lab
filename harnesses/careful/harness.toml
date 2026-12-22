@@ -1,0 +1,23 @@
+# Baseline 2: the same data and mechanics as `plain`, plus a carefully written system prompt.
+name = "careful"
+version = "1"
+entry = "lab.harnesses.prompt:PromptHarness"
+benches = ["internships", "study", "bugfix"]
+thinking = false
+
+[limits]
+max_steps = 1
+timeout_s = 900
+max_tokens = 4096
+
+[sampling]
+temperature = 0.0
+
+[prompts]
+"system.internships" = "internships.md"
+"system.study" = "study.md"
+"system.bugfix" = "bugfix.md"
+
+[options]
+pages = 6
+max_chars = 24000
