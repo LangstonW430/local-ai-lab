@@ -1,0 +1,21 @@
+# Baseline 3: a minimal general tool-using agent.
+name = "agent"
+version = "1"
+entry = "lab.harnesses.agent:ToolAgent"
+benches = ["bugfix"]
+thinking = false
+
+[limits]
+max_steps = 30
+timeout_s = 1800
+max_tokens = 4096
+
+[sampling]
+temperature = 0.0
+
+[prompts]
+system = "system.md"
+
+[options]
+history_chars = 60000
+keep_recent = 4

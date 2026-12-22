@@ -1,0 +1,21 @@
+# Worked example: check the result, and give the model another try if the check fails.
+# It only uses checks any user of the model could run; it never sees answers or hidden tests.
+name = "example"
+version = "1"
+entry = "hooks.py:VerifyAndRetry"
+benches = ["internships", "study", "bugfix"]
+thinking = false
+
+[limits]
+max_steps = 30
+timeout_s = 1800
+max_tokens = 4096
+
+[sampling]
+temperature = 0.0
+
+[prompts]
+system = "system.md"
+
+[options]
+attempts = 3        # internships/study: replies allowed; bugfix: rounds allowed
