@@ -3,6 +3,7 @@ import type { Catalog, SearchState } from "./types.js";
 export class SearchSession {
   private state: SearchState = { query: "", books: [], busy: false, failed: false };
   private listeners = new Set<() => void>();
+  private latest = 0;
 
   constructor(private readonly catalog: Catalog) {}
 
@@ -15,6 +16,7 @@ export class SearchSession {
 
   async setQuery(query: string): Promise<void> {
     const term = query.trim();
+    const ticket = ++this.latest;
     if (!term) {
       this.update({ query, books: [], busy: false, failed: false });
       return;
@@ -22,9 +24,9 @@ export class SearchSession {
     this.update({ query, busy: true, failed: false });
     try {
       const books = await this.catalog.search(term);
-      this.update({ books, busy: false });
+      if (ticket === this.latest) this.update({ books, busy: false });
     } catch {
-      this.update({ books: [], busy: false, failed: true });
+      if (ticket === this.latest) this.update({ books: [], busy: false, failed: true });
     }
   }
 
