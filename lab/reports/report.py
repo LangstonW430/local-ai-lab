@@ -19,12 +19,13 @@ def table(header: list[str], rows: list[list[str]]) -> list[str]:
             for row in [header, ["-" * w for w in widths], *rows]]
 
 
-def reported(rows: list[dict[str, Any]], column: str, unit: str = "") -> str:
+def reported(rows: list[dict[str, Any]], column: str, unit: str = "", digits: int = 0) -> str:
     """Mean and range over the runs that reported a value. Unreported is never zero."""
     values = [r[column] for r in rows if r[column] is not None]
     if not values:
         return "unknown"
-    text = f"mean {statistics.fmean(values):,.0f}{unit} (range {min(values):,.0f}-{max(values):,.0f})"
+    low, high = min(values), max(values)
+    text = f"mean {statistics.fmean(values):,.{digits}f}{unit} (range {low:,.{digits}f}-{high:,.{digits}f})"
     if len(values) < len(rows):
         text += f", reported by {len(values)} of {len(rows)} runs; rest unknown"
     return text
@@ -67,8 +68,8 @@ def _details(s: Side) -> list[str]:
         f"  pass rate          {pct(s.pass_rate())}  (mean over {len(s.by_task())} tasks, {len(rows)} runs; {spread})",
         f"  time per solved    {time_per_solved(rows)}  (all run time / solved runs)",
         f"  solved run time    {solved_times(rows)}",
-        f"  time to 1st token  {reported(rows, 'ttft_s', 's')}",
-        f"  steps              {reported(rows, 'steps')}",
+        f"  time to 1st token  {reported(rows, 'ttft_s', 's', 1)}",
+        f"  steps              {reported(rows, 'steps', digits=1)}",
         f"  tokens read        {reported(rows, 'tokens_read')}",
         f"  tokens written     {reported(rows, 'tokens_written')}",
         f"  tokens reprocessed {reported(rows, 'tokens_reprocessed')}",

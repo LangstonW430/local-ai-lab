@@ -1,0 +1,20 @@
+# Copy this folder to harnesses/<your-name>/ and change `name`. Guide: docs/writing-a-harness.md
+name = "template"
+version = "1"               # bump on ANY change to this folder
+entry = "hooks.py:Harness"
+benches = ["internships", "study", "bugfix"]
+thinking = false            # what is asked for; detection comes from the output
+# tools = ["read_file", "edit_file"]   # leave out to get every tool the bench offers
+
+[limits]
+max_steps = 1               # model calls
+timeout_s = 900
+max_tokens = 1024           # per reply
+
+[sampling]
+temperature = 0.0
+
+[prompts]
+system = "system.md"        # add "system.bugfix" = "bugfix.md" for a per-benchmark override
+
+[options]                   # anything your hooks want to read from ctx.config.options
