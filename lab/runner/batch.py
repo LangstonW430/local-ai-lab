@@ -31,6 +31,7 @@ from lab.core.types import (
 )
 from lab.runner.lock import model_lock
 from lab.runner.preflight import check_fit, check_server, describe
+from lab.tools.sandbox import SandboxError
 from lab.storage import Store
 
 MAX_CONSECUTIVE_INFRA = 3
@@ -233,6 +234,10 @@ def execute_run(
                 {**_measured(ctx, elapsed), "details": {"infra": str(guard.failure)[:2000]}},
                 budget_exhausted=isinstance(guard.failure, BudgetExceeded),
             )
+
+        if isinstance(error, SandboxError):
+            # A tool call found the lab itself broken; that says nothing about the model.
+            raise error
 
         failure: str | None = None
         details: dict[str, Any] = {}

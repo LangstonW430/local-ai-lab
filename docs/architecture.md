@@ -45,7 +45,7 @@ is the authority. In short:
 | --- | --- | --- | --- |
 | internships | none | none | JSON `{"eligible","deadline","fit","reason"}` |
 | study | `corpus`: `.pages()`, `.search(query, k)` | none | JSON `{"answer","document","page"}` |
-| bugfix | none | list, search, read, edit, typecheck, test | ignored; workspace is graded |
+| bugfix | none | list, search, read, edit, write, typecheck, test | ignored; workspace is graded |
 
 **Harness**: `harnesses/<name>/harness.toml` plus a class with `run(ctx) -> HarnessResult`.
 All model and tool use goes through `ctx`, which enforces `max_steps` and `timeout_s` and
