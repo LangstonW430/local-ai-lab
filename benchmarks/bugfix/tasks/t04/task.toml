@@ -1,0 +1,6 @@
+id = "t04"
+split = "tune"
+difficulty = "medium"
+category = "missing effect dependency"
+visible_tests = 2
+hidden_tests = 4
