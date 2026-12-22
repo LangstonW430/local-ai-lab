@@ -1,0 +1,6 @@
+id = "t10"
+split = "tune"
+difficulty = "medium"
+category = "whitespace-only input accepted"
+visible_tests = 3
+hidden_tests = 4

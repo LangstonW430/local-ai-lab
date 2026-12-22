@@ -1,0 +1,6 @@
+id = "t02"
+split = "tune"
+difficulty = "medium"
+category = "union missing a case"
+visible_tests = 3
+hidden_tests = 5

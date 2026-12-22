@@ -1,0 +1,6 @@
+id = "t08"
+split = "tune"
+difficulty = "easy"
+category = "pagination skips last item"
+visible_tests = 2
+hidden_tests = 4

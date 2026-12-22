@@ -1,0 +1,6 @@
+id = "c04"
+split = "check"
+difficulty = "medium"
+category = "index keys keep wrong input values"
+visible_tests = 2
+hidden_tests = 4

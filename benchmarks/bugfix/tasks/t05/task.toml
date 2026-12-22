@@ -1,0 +1,6 @@
+id = "t05"
+split = "tune"
+difficulty = "hard"
+category = "older search result overwrites newer"
+visible_tests = 3
+hidden_tests = 5

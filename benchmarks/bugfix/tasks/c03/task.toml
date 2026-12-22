@@ -1,0 +1,6 @@
+id = "c03"
+split = "check"
+difficulty = "easy"
+category = "loading never clears after error"
+visible_tests = 2
+hidden_tests = 4

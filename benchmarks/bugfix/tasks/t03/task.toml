@@ -1,0 +1,6 @@
+id = "t03"
+split = "tune"
+difficulty = "hard"
+category = "stale value in a timer"
+visible_tests = 3
+hidden_tests = 5

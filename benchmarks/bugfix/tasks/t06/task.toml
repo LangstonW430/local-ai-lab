@@ -1,0 +1,6 @@
+id = "t06"
+split = "tune"
+difficulty = "hard"
+category = "missing await"
+visible_tests = 3
+hidden_tests = 5
