@@ -8,6 +8,7 @@ every tracked file, and `--history` checks every blob in every commit.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import subprocess
@@ -64,10 +65,12 @@ def private_fingerprints() -> list[tuple[str, set[str], int]]:
             if path.suffix.lower() in {".db", ".pdf", ".zip"} or "node_modules" in path.parts:
                 continue
             lines = _lines(path.read_bytes(), minimum)
-            # Code shares idioms with public tasks, so it needs several matching
-            # lines. Prose (reports, questions, postings) needs one.
-            needed = 5 if path.suffix.lower() in {".ts", ".tsx", ".js", ".css"} else 1
-            if lines:
+            # Code shares idioms with public tasks, so most of a private code file
+            # has to match. Prose (reports, questions, postings) needs one line.
+            is_code = path.suffix.lower() in {".ts", ".tsx", ".js", ".css"}
+            needed = max(5, math.ceil(0.6 * len(lines))) if is_code else 1
+            # A code file with only a few long lines is too generic to identify.
+            if lines and not (is_code and len(lines) < 5):
                 found.append((path.relative_to(lab_root).as_posix(), lines, min(needed, len(lines))))
     return found
 
