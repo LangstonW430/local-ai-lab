@@ -1,0 +1,22 @@
+# Baseline 4: the Pi coding agent, tools and model routed through the lab (see hooks.py).
+# Install once: npm ci --ignore-scripts --prefix lab/harnesses/pi_node
+name = "pi"
+version = "1"
+entry = "hooks.py:PiHarness"
+benches = ["bugfix"]
+thinking = false
+
+[limits]
+max_steps = 30
+timeout_s = 1800
+max_tokens = 4096
+
+[sampling]
+temperature = 0.0
+
+[options]
+# Must match lab/harnesses/pi_node/package.json; part of the recorded harness hash.
+pi_version = "1.11.0"
+# Set this to the context length the model is loaded with: Pi compacts against it.
+context_window = 32768
+keep_recent_tokens = 8000
