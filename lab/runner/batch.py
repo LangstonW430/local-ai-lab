@@ -133,6 +133,9 @@ def load_configs(names: list[str], bench: str) -> list[HarnessConfig]:
 
 
 def select_tasks(bench: Bench, split: str, task_ids: list[str] | None) -> list[Task]:
+    if task_ids and split == "check":
+        # A pass rate over a hand-picked subset is a per-task result.
+        raise BatchError("the check split runs as a whole; --task is not allowed")
     tasks = bench.load_tasks(split)
     if task_ids:
         unknown = set(task_ids) - {t.id for t in tasks}
