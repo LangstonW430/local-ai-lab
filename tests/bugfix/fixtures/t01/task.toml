@@ -1,0 +1,6 @@
+id = "t01"
+split = "tune"
+difficulty = "easy"
+category = "test fixture: off-by-one slice"
+visible_tests = 2
+hidden_tests = 3
