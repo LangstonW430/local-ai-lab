@@ -1,0 +1,6 @@
+id = "c02"
+split = "check"
+difficulty = "easy"
+category = "state array mutated directly"
+visible_tests = 2
+hidden_tests = 4
