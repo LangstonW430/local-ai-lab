@@ -1,0 +1,6 @@
+id = "t07"
+split = "tune"
+difficulty = "easy"
+category = "0 rendered from a bad condition"
+visible_tests = 2
+hidden_tests = 4
