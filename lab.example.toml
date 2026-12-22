@@ -1,0 +1,15 @@
+# Copy to lab.toml (gitignored) and edit.
+
+[student]
+# Used by benchmark A. Kept out of the public repo because it describes you.
+description = "CS undergraduate at an example university, graduating May 2030, in-person classes."
+
+[lmstudio]
+url = "http://localhost:1234"
+
+[llamacpp]
+url = "http://localhost:8080"
+
+[anthropic]
+# Off by default. Also needs ANTHROPIC_API_KEY, --use-anthropic and --max-cost-usd.
+enabled = false

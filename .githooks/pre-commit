@@ -1,0 +1,7 @@
+#!/bin/sh
+# Enable once per clone: git config core.hooksPath .githooks
+root="$(git rev-parse --show-toplevel)"
+if [ -x "$root/.venv/Scripts/python.exe" ]; then
+    exec "$root/.venv/Scripts/python.exe" "$root/scripts/precommit.py"
+fi
+exec uv run --no-project --python 3.12 python "$root/scripts/precommit.py"

@@ -1,12 +1,30 @@
 # Secrets and local config
 .env
+.env.*
+!.env.example
 lab.toml
+*.pem
+*.key
+.claude/settings.local.json
+.claude/worktrees/
 
-# Results, posting text and transcripts
-*.db
+# Private data: results, posting text, notes, transcripts, locked tasks
 data/
+locked/
+notes/
 transcripts/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.pdf
+*.gguf
 
 # Python
 __pycache__/
 .venv/
+.pytest_cache/
+
+# Node
+node_modules/
+*.tsbuildinfo

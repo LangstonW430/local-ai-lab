@@ -1,0 +1,2 @@
+# Task files are hashed, so line endings must not depend on the machine.
+* text=auto eol=lf
