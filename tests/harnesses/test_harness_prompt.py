@@ -90,3 +90,9 @@ def test_parse_files():
         "FILE: src/cut.ts\n```ts\nunfinished"
     )
     assert parse_files(reply) == {"src/a.ts": "const a = `${1}`;\n", "src/b.tsx": "```not the end\n"}
+
+
+def test_parse_files_accepts_a_reply_without_any_fence():
+    reply = "Here.\n\nFILE: src/a.ts\n\nexport const a = 1;\n\nFILE: src/b.ts\nexport const b = 2;\n"
+    assert parse_files(reply) == {"src/a.ts": "export const a = 1;\n", "src/b.ts": "export const b = 2;\n"}
+    assert parse_files("FILE: src/a.ts\n") == {} and parse_files("No change is needed.") == {}

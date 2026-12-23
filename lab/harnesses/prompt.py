@@ -25,9 +25,17 @@ STUDY_MAX_CHARS = 24_000
 READ_CALLS_PER_FILE = 20
 
 BUGFIX_NOTE = """\
-In this setup you have no tools and only one reply. All project files are below.
+In this setup you have no tools and only one reply, so ignore what is said above about using
+tools or replying with a short note. All project files are below.
 For each file you change, write a line `FILE: <path>` followed by one fenced code block
-holding the complete new content of that file. Do not include files you did not change."""
+holding the complete new content of that file, like this:
+
+FILE: src/example.ts
+```ts
+(the whole file)
+```
+
+Do not include files you did not change."""
 
 _FILE_HEADER = re.compile(r"^[ \t]*(?:#{1,6}[ \t]*)?(?:\*\*)?FILE:[ \t]*(.+?)[ \t]*(?:\*\*)?[ \t]*$")
 _FENCE = re.compile(r"^(`{3,}|~{3,})[^`]*$")
@@ -59,9 +67,24 @@ def read_project(ctx: HarnessContext) -> dict[str, str]:
     return files
 
 
+def _unfenced(lines: list[str]) -> dict[str, str]:
+    """For a reply with no fence anywhere: each file runs to the next header or the end.
+    Without this a correct fix is lost over its formatting."""
+    files: dict[str, list[str]] = {}
+    body: list[str] | None = None
+    for line in lines:
+        if header := _FILE_HEADER.match(line):
+            body = files[header[1].strip().strip("`*").strip()] = []
+        elif body is not None:
+            body.append(line)
+    return {path: text + "\n" for path, body in files.items() if (text := "\n".join(body).strip("\n"))}
+
+
 def parse_files(reply: str) -> dict[str, str]:
     """`FILE: path` + fenced block pairs. The last block for a path wins."""
     lines = strip_thinking(reply).replace("\r\n", "\n").split("\n")
+    if not any(_FENCE.match(line) for line in lines):
+        return _unfenced(lines)
     files: dict[str, str] = {}
     path = None
     index = 0
