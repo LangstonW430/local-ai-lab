@@ -3,4 +3,4 @@ split = "check"
 difficulty = "hard"
 category = "date shifts a day across time zones"
 visible_tests = 3
-hidden_tests = 6
+hidden_tests = 8
