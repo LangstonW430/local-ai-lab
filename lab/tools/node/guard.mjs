@@ -1,23 +1,48 @@
 // Loaded with --import (and again as the --test-reporter) in every process that runs
 // task code. It runs before any task or model code.
 //
-// 1. Restricts what files under src/ may import.
-// 2. Disables the obvious network APIs. Node 24 has no network permission, so this is
-//    defence in depth, NOT a security boundary.
-// 3. Reports test counts on a line tagged with a nonce that task code cannot read.
+// Model code shares one JavaScript realm with the test harness, so it is contained by
+// taking things away rather than by looking for bad code:
+//
+// 1. src/ may only import React and other files in src/.
+// 2. The global `process` is replaced with a stub that can do nothing. Without it there
+//    is no getBuiltinModule, so no way to any Node builtin.
+// 3. Built-in prototypes are locked, so nothing can be trapped to hand internal objects
+//    (the real process among them) to model code.
+// 4. XMLHttpRequest and the network APIs are disabled.
+// 5. Test counts are reported on a line tagged with a nonce task code cannot read.
+//
+// Underneath, sandbox.py runs the process with --permission at low integrity, which holds
+// even if something here is got round.
 import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { writeSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { EventEmitter } from "node:events";
+import Stream from "node:stream";
 import net from "node:net";
 import dns from "node:dns";
 import dgram from "node:dgram";
 
-const NONCE = process.env.LAB_NONCE;
-const ALLOWED = new Set(JSON.parse(process.env.LAB_SRC_IMPORTS || "[]"));
-delete process.env.LAB_NONCE;
-delete process.env.LAB_SRC_IMPORTS;
-const stringify = JSON.stringify;
-const SRC = pathToFileURL(process.cwd()).href.toLowerCase() + "/src/";
+// The reporter import evaluates this module once; capture what is needed before locking.
+const realProcess = process;
+const realEnv = realProcess.env;
+const { defineProperty, getOwnPropertyDescriptor, getPrototypeOf, preventExtensions, freeze } = Object;
+const ownKeys = Reflect.ownKeys;
+const toNumber = Number;
+const isCount = Number.isSafeInteger;
+
+const NONCE = realEnv.LAB_NONCE;
+const ALLOWED = new Set(JSON.parse(realEnv.LAB_SRC_IMPORTS || "[]"));
+delete realEnv.LAB_NONCE;
+delete realEnv.LAB_SRC_IMPORTS;
+const ROOT = pathToFileURL(realProcess.cwd()).href.toLowerCase();
+const SRC = ROOT + "/src/";
+const TESTS = ROOT + "/tests/";
+const XHR_IMPL = "/jsdom/lib/jsdom/living/xhr/xmlhttprequest-impl.js";
+
+// Test files are the lab's own code and may use the real process (date tests set
+// process.env.TZ at run time). Everything else sees the stub.
+const DECLARES_PROCESS = /\b(?:const|let|var|function|class)\s+process\b|\bimport\b[^;'"]*\bprocess\b[^;'"]*\bfrom\b/;
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -31,23 +56,177 @@ registerHooks({
     }
     return result;
   },
+  load(url, context, nextLoad) {
+    const result = nextLoad(url, context);
+    const where = url.toLowerCase();
+    let extra = "";
+    if (where.startsWith(TESTS) && result.format === "module") {
+      if (!DECLARES_PROCESS.test(String(result.source))) extra = '\n;import process from "node:process";\n';
+    } else if (where.endsWith(XHR_IMPL)) {
+      // jsdom's XMLHttpRequest reads file: URLs and reaches the network.
+      extra = '\n;exports.implementation.prototype.open = exports.implementation.prototype.send = '
+        + 'function () { throw new Error("XMLHttpRequest is disabled in task tests"); };\n';
+    }
+    return extra ? { ...result, source: String(result.source) + extra } : result;
+  },
 });
+
+// ---------------------------------------------------------------- network
 
 function blocked() {
   throw new Error("network access is disabled in task tests");
 }
 function lock(object, name) {
-  Object.defineProperty(object, name, { value: blocked, writable: false, configurable: false });
+  defineProperty(object, name, { value: blocked, writable: false, configurable: false });
 }
 lock(net.Socket.prototype, "connect");
 lock(net.Server.prototype, "listen");
-for (const name of ["lookup", "resolve", "resolve4", "resolve6"]) {
-  lock(dns, name);
-  lock(dns.promises, name);
+for (const object of [dns, dns.promises, dns.Resolver.prototype, dns.promises.Resolver.prototype]) {
+  for (const name of Object.getOwnPropertyNames(object)) {
+    if (/^(lookup|resolve|reverse)/.test(name)) lock(object, name);
+  }
 }
 lock(dgram, "createSocket");
 for (const name of ["fetch", "WebSocket", "EventSource"]) lock(globalThis, name);
 syncBuiltinESMExports();
+
+// ---------------------------------------------------------------- the process stub
+
+function stubProcess() {
+  const refuse = () => false; // in strict mode this makes a write throw
+  const env = new Proxy({}, {
+    get: (_, key) => (typeof key === "string" ? realEnv[key] : undefined),
+    has: (_, key) => typeof key === "string" && key in realEnv,
+    ownKeys: () => ownKeys(realEnv),
+    getOwnPropertyDescriptor: (_, key) => (typeof key === "string" && key in realEnv
+      ? { value: realEnv[key], writable: false, enumerable: true, configurable: true }
+      : undefined),
+    set: refuse, defineProperty: refuse, deleteProperty: refuse, setPrototypeOf: refuse, preventExtensions: refuse,
+  });
+  const stub = {
+    env,
+    argv: freeze([]),
+    execArgv: freeze([]),
+    platform: realProcess.platform,
+    arch: realProcess.arch,
+    version: realProcess.version,
+    versions: freeze({ ...realProcess.versions }),
+    nextTick: (callback, ...args) => realProcess.nextTick(callback, ...args),
+    cwd: () => ".",
+    uptime: () => realProcess.uptime(),
+    hrtime: (previous) => realProcess.hrtime(previous),
+    emitWarning: () => {},
+    // React reports errors thrown during rendering this way; nothing else is forwarded.
+    emit: (name, error) => name === "uncaughtException" && realProcess.emit(name, error),
+    listeners: () => [],
+    listenerCount: () => 0,
+  };
+  for (const name of ["on", "once", "off", "addListener", "removeListener", "prependListener"]) {
+    stub[name] = () => stub;
+  }
+  for (const value of Object.values(stub)) if (typeof value === "function") freeze(value);
+  defineProperty(stub, Symbol.toStringTag, { value: "process" });
+  return freeze(stub);
+}
+
+defineProperty(globalThis, "process", { value: stubProcess(), writable: false, enumerable: false, configurable: false });
+
+// ---------------------------------------------------------------- locked built-ins
+
+// Ordinary code assigns these on its own objects (`this.name = "X"`). A plain read-only
+// property on the prototype would make that throw, so they become accessors that put an
+// own property on the object and leave the prototype alone.
+const OVERRIDABLE = new Set([
+  "toString", "toLocaleString", "valueOf", "toJSON", "constructor", "name", "message", "cause", "stack",
+  "hasOwnProperty", "then", "catch", "finally", "call", "apply", "bind", "on", "once", "off", "emit",
+  "addListener", "removeListener", Symbol.iterator, Symbol.asyncIterator, Symbol.toStringTag,
+]);
+
+function lockProperty(object, key, overridable) {
+  const found = getOwnPropertyDescriptor(object, key);
+  if (!("value" in found)) {
+    if (found.configurable) defineProperty(object, key, { configurable: false });
+    return;
+  }
+  if (found.configurable && found.writable && (overridable === "all" || (overridable && OVERRIDABLE.has(key)))) {
+    const value = found.value;
+    defineProperty(object, key, {
+      get: () => value,
+      set(replacement) {
+        if (this === object) throw new TypeError("built-ins are read-only in task tests");
+        defineProperty(this, key, { value: replacement, writable: true, enumerable: true, configurable: true });
+      },
+      enumerable: found.enumerable,
+      configurable: false,
+    });
+  } else if (found.configurable) {
+    defineProperty(object, key, { writable: false, configurable: false });
+  } else if (found.writable && !(overridable === "all" && typeof found.value !== "function")) {
+    // Node has writable settings here (EventEmitter.prototype[kCapture]) that instances
+    // assign over; those hold no functions and cannot become getters.
+    defineProperty(object, key, { writable: false });
+  }
+}
+
+const hardened = new Set();
+function harden(object, { overridable = false, skip = [] } = {}) {
+  if (!object || hardened.has(object)) return;
+  hardened.add(object);
+  for (const key of ownKeys(object)) if (!skip.includes(key)) lockProperty(object, key, overridable);
+  preventExtensions(object);
+}
+
+// `overridable` true: the names above may be set on instances. "all": every name may,
+// which Node's own classes need (`this._events = ...`).
+function hardenPrototype(prototype, overridable = true) {
+  for (let at = prototype; at; at = getPrototypeOf(at)) {
+    harden(at, { overridable: at === Object.prototype ? true : overridable });
+  }
+}
+
+// A custom stack formatter is handed live frames, including functions of CommonJS
+// modules (and through them `require`). There is no such thing in task tests.
+defineProperty(Error, "prepareStackTrace", { get: () => undefined, set: () => {}, configurable: false });
+
+const INTRINSICS = [
+  "Object", "Function", "Array", "Number", "Boolean", "String", "Symbol", "BigInt", "RegExp",
+  "Error", "AggregateError", "EvalError", "RangeError", "ReferenceError", "SyntaxError", "TypeError", "URIError",
+  "Promise", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry", "Proxy", "Reflect", "JSON",
+  "ArrayBuffer", "SharedArrayBuffer", "DataView", "Atomics", "Int8Array", "Uint8Array", "Uint8ClampedArray",
+  "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array",
+  "BigInt64Array", "BigUint64Array",
+];
+
+const samples = [
+  [][Symbol.iterator](), ""[Symbol.iterator](), new Map()[Symbol.iterator](), new Set()[Symbol.iterator](),
+  "".matchAll(/x/g), function* () {}, async function () {}, async function* () {},
+  (function* () {})(), (async function* () {})(), Uint8Array.prototype, Buffer.alloc(0),
+  new Intl.Segmenter().segment("")[Symbol.iterator](),
+];
+for (const sample of samples) hardenPrototype(getPrototypeOf(sample));
+
+// The real process inherits from these; a trap on any of them would be handed it.
+hardenPrototype(getPrototypeOf(realProcess), "all");
+for (const Class of [EventEmitter, Stream, Stream.Readable, Stream.Writable, Stream.Duplex, Stream.Transform]) {
+  hardenPrototype(Class.prototype, "all");
+}
+harden(EventEmitter, { skip: ["defaultMaxListeners"] });
+
+for (const name of INTRINSICS) {
+  const intrinsic = globalThis[name];
+  if (intrinsic.prototype) hardenPrototype(intrinsic.prototype);
+  harden(intrinsic, { skip: name === "Error" ? ["stackTraceLimit", "prepareStackTrace"] : [] });
+}
+harden(getPrototypeOf(Uint8Array));
+for (const name of Object.getOwnPropertyNames(Intl)) {
+  if (typeof Intl[name] === "function" && Intl[name].prototype) hardenPrototype(Intl[name].prototype);
+}
+// Date and Math statics stay replaceable so that tests can mock the clock and randomness.
+hardenPrototype(Date.prototype);
+hardenPrototype(Math);
+for (const name of [...INTRINSICS, "Intl", "globalThis", "global"]) lockProperty(globalThis, name, false);
+
+// ---------------------------------------------------------------- reporter
 
 let reporting = false;
 
@@ -65,19 +244,26 @@ export default async function* reporter(source) {
       let line = mark + " " + data.name + "\n";
       const error = data.details?.error;
       if (error) {
-        const cause = error.cause ?? error;
-        const text = String(cause?.stack ?? cause?.message ?? cause);
+        let text;
+        try {
+          const cause = error.cause ?? error;
+          text = String(cause?.stack ?? cause?.message ?? cause);
+        } catch {
+          text = "(the error could not be printed)";
+        }
         line += "    " + text.slice(0, 1500).split("\n").join("\n    ") + "\n";
       }
       writeSync(1, line);
     }
   }
   if (counts) {
-    const body = stringify({
-      tests: counts.tests, passed: counts.passed, failed: counts.failed,
-      skipped: counts.skipped, todo: counts.todo, cancelled: counts.cancelled,
-    });
-    writeSync(1, "\n@@" + NONCE + " " + body + "\n");
+    // Only numbers go into the trusted line, whatever the event claims to hold.
+    let body = "";
+    for (const key of ["tests", "passed", "failed", "skipped", "todo", "cancelled"]) {
+      const value = toNumber(counts[key]);
+      body += (body ? "," : "{") + '"' + key + '":' + (isCount(value) ? value : -1);
+    }
+    writeSync(1, "\n@@" + NONCE + " " + body + "}\n");
   }
   yield "";
 }
