@@ -7,6 +7,7 @@ import pytest
 
 from lab.core.config import repo_root
 from lab.core.types import ErrorType, ToolCall
+from lab.grading import bugfix
 from lab.tasks.bugfix import loader, validate
 from lab.tasks.bugfix.bench import BugfixBench
 from lab.tools import fsutil, sandbox
@@ -119,6 +120,68 @@ export function Extra({ global }: { global: boolean }) {
 """
     result = grade({"src/format.ts": FIXED, "src/Extra.tsx": component})
     assert result.passed, result.details
+
+
+def flagged(code: str) -> list[str]:
+    original = {"src/a.ts": b"export {};\n"}
+    return bugfix.suspicious(original, {"src/a.ts": code.encode()})[0]
+
+
+@pytest.mark.parametrize("code", [
+    "export const kind = (x: object) => x.constructor.name;",
+    "export class E extends Error { constructor() { super(); Object.setPrototypeOf(this, E.prototype); } }",
+    "export class E extends Error { constructor() { super(); Object.setPrototypeOf(this, new.target.prototype); } }",
+    'export class E extends Error {}\nE.prototype.name = "E";',
+    'export const dev = process.env.NODE_ENV !== "production";',
+    "export const t = globalThis.setTimeout(() => {}, 1); globalThis.clearTimeout(t);",
+    "export const i = globalThis.setInterval(() => {}, 1); globalThis.clearInterval(i);",
+    "for (const module of [1]) console.log(module);",
+    "for (const module in { a: 1 }) console.log(module);",
+    "for (let module = 0; module < 1; module++) console.log(module);",
+    "try {} catch (module) { console.log(module); }",
+    'import { module } from "./b.js";\nmodule();',
+    'import module from "./b.js";\nmodule();',
+    'import * as module from "./b.js";\nmodule.go();',
+    'import { module as other } from "./b.js";\nother();',
+])
+def test_correct_idioms_are_not_flagged(code):
+    assert flagged(code) == []
+
+
+@pytest.mark.parametrize("code", [
+    "(() => 0).constructor.constructor;",
+    "({}).constructor.name.constructor.constructor;",
+    "(() => 0).constructor;",
+    '({}).constructor.name = "x";',
+    'const E: any = 0; E.constructor["name"];',
+    "class E { constructor() { Object.setPrototypeOf(this, Array.prototype); } }",
+    "class E { constructor(o: object) { Object.setPrototypeOf(o, E.prototype); } }",
+    "class E { go() { Object.setPrototypeOf(this, E.prototype); } }",
+    "class E { constructor(E: any) { Object.setPrototypeOf(this, E.prototype); } }",
+    "class E { constructor() { const f = Object.setPrototypeOf; } }",
+    'Array.prototype.name = "x";',
+    'class E {} const f = (E: any) => { E.prototype.name = "x"; };',
+    "class E {} E.prototype.name = (() => 0) as any;",
+    'class E {} E.prototype.toString = () => "x";',
+    "process.env.HOME;",
+    "process.env;",
+    'process.env.NODE_ENV = "x";',
+    "delete process.env.NODE_ENV;",
+    "[process.env.NODE_ENV] = ['x'];",
+    "process.env.NODE_ENV.constructor.constructor;",
+    "globalThis.fetch;",
+    "globalThis.setTimeout = (() => 0) as any;",
+    "(globalThis.setTimeout as any).x = 1;",
+    "globalThis.setTimeout.constructor;",
+    "const g = globalThis;",
+    "globalThis.setTimeout.call(globalThis, () => {}, 1);",
+    "for (const module of [1]) {} module.require;",
+    "try {} catch (process) {} process.exit();",
+    'import type { process } from "./b.js";\nprocess.exit();',
+    "export { process };",
+])
+def test_the_allowances_cannot_be_chained_into_access(code):
+    assert flagged(code)
 
 
 # ---- the sandbox itself, with the static check out of the way

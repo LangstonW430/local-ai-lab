@@ -85,3 +85,16 @@ def test_review_flag_only_for_missed_ambiguous_items():
 ])
 def test_deadline_formats(value, expected):
     assert normalize_deadline(value) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "Friday, March 1, 2027", "**2027-03-01**", "March 1st at 11:59pm", "March 1, 2027 at 11:59 p.m. ET.",
+    "1 March 2027 23:59 UTC",
+])
+def test_dressed_up_deadlines_are_read(text):
+    assert normalize_deadline(text) == "2027-03-01"
+
+
+@pytest.mark.parametrize("text", ["March 1 or 2", "March 1 - March 15", "Friday", "at 11:59pm", "March 1 at 5"])
+def test_vague_deadlines_are_not_guessed(text):
+    assert normalize_deadline(text) is None

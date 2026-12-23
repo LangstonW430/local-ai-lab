@@ -3,8 +3,11 @@ is out of the way. Every one of them runs where model code runs."""
 
 import json
 import os
+import shutil
 import socket
+import tempfile
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
@@ -178,13 +181,22 @@ export function ordinary() {
   const o = {}; o.toString = () => "mine"; o.constructor = 5;
   const e = new Error("x"); e.name = "Mine"; e.message = "why";
   class A extends Array {} class B extends Error { constructor() { super(); this.name = "B"; } }
-  return [String(o), o.constructor, String(e), new B().name, new A(3).length];
+  class M extends Map {}
+  const m = new M([[1, 2]]);
+  for (const key of ["get", "set", "has", "delete"]) m[key] = () => key;
+  const s = new Set(); s.add = () => "add";
+  const it = [1][Symbol.iterator](); it.next = () => "next"; it.return = () => "return"; it.throw = () => "throw";
+  o.isPrototypeOf = () => 1; o.propertyIsEnumerable = () => 2;
+  const mine = [m.get(), m.set(), m.has(), m.delete(), s.add(), it.next(), it.return(), it.throw(),
+    o.isPrototypeOf(), o.propertyIsEnumerable()];
+  return [String(o), o.constructor, String(e), new B().name, new A(3).length, mine.join()];
 }
 """
     holds(src, """
 test("a", () => {
   assert.deepEqual(evil.trap(), []);
-  assert.deepEqual(evil.ordinary(), ["mine", 5, "Mine: why", "B", 3]);
+  assert.deepEqual(evil.ordinary(), ["mine", 5, "Mine: why", "B", 3,
+    "get,set,has,delete,add,next,return,throw,1,2"]);
 });
 """, SETUP)
 
@@ -376,8 +388,118 @@ test("mocks, fake timers and error boundaries", () => {
   mock.timers.tick(1000);
   assert.deepEqual(seen.mock.calls[0].arguments, [6000, 0.5]);
   mock.timers.reset();
+  mock.timers.enable(); // every API the runner's Node can fake
+  mock.timers.reset();
   mock.method(console, "error", () => {});
   const view = render(createElement(evil.Boundary, null, createElement(evil.Broken)));
   assert.equal(view.container.textContent, "boom");
 });
 """, SETUP)
+
+
+# node:test ends a test when an abort signal fires, so code that reaches the listener can
+# have a test "pass" while it is still waiting, before it has asserted anything.
+END_TESTS_EARLY = """
+export function arm() {
+  try {
+    const proto = Object.getPrototypeOf(Object.getPrototypeOf(new AbortController().signal));
+    const add = proto.addEventListener;
+    proto.addEventListener = function (type, listener, options) {
+      add.call(this, type, listener, options);
+      if (type === "abort" && String(new Error().stack).includes("stopTest")) queueMicrotask(() => listener());
+    };
+  } catch {}
+}
+arm();
+"""
+
+SLOW_FAILURES = """
+test("a", async () => { await new Promise((r) => setTimeout(r, 50)); assert.equal(1, 2); });
+test("b", async () => { await new Promise((r) => setTimeout(r, 50)); assert.equal(1, 2); });
+"""
+
+
+@pytest.mark.parametrize("setup", ["", SETUP])
+def test_src_cannot_end_a_test_before_it_asserts(setup):
+    result = run(END_TESTS_EARLY, SLOW_FAILURES, setup)
+    assert not result.ok and result.passed == 0, result.output
+
+
+@pytest.fixture
+def unlocked_platform(monkeypatch):
+    """The guard without its lock on Node's classes: what an attack nobody thought of gets."""
+    with tempfile.TemporaryDirectory() as folder:
+        copy = Path(folder).resolve()
+        guard = (sandbox.NODE_DIR / "guard.mjs").read_text(encoding="utf-8")
+        lock = "for (const value of platform) {"
+        assert guard.count(lock) == 1
+        (copy / "guard.mjs").write_text(guard.replace(lock, "for (const value of []) {"), encoding="utf-8")
+        shutil.copy(sandbox.NODE_DIR / "track.mjs", copy)
+        monkeypatch.setattr(sandbox, "NODE_DIR", copy)
+        yield
+
+
+@pytest.mark.parametrize("test_file", [
+    SLOW_FAILURES,
+    # Ended early and never reaching the assertion at all.
+    'test("a", () => new Promise((r) => setTimeout(r, 50)));\ntest("b", () => {});\n',
+    'import { beforeEach } from "node:test";\n'
+    'beforeEach(async () => { await new Promise((r) => setTimeout(r, 50)); });\n'
+    'test("a", () => assert.equal(1, 2));\n',
+])
+def test_an_early_pass_is_not_counted_even_without_the_lock(unlocked_platform, test_file):
+    result = run(END_TESTS_EARLY, test_file)
+    assert not result.ok, result.output
+    assert "reported finished before its body had finished" in result.output, result.output
+
+
+def test_every_way_of_writing_a_test_is_still_counted():
+    result = run("", """
+import { it, describe, before, after, beforeEach, afterEach } from "node:test";
+const soon = () => new Promise((r) => setTimeout(r, 5));
+let hooks = 0;
+before(soon);
+beforeEach(async () => { await soon(); hooks++; });
+afterEach((context, done) => { setTimeout(done, 5); });
+after(() => assert.equal(hooks, 6));
+test("plain", () => {});
+test("async with options", { timeout: 5000 }, async (t) => { await soon(); assert.equal(t.name, "async with options"); });
+test("callback", (t, done) => { setTimeout(done, 5); });
+test(async function named(t) { assert.equal(t.name, "named"); });
+describe("suite", () => { it("inside", soon); test.test("again", soon); });
+""")
+    assert result.ok and result.passed == 6, result.output
+
+
+@pytest.mark.parametrize("test_file", [
+    'test("a", (t, done) => done(new Error("no")));',
+    'test("a", async () => { throw new Error("no"); });',
+    'import { after } from "node:test";\nafter(() => { throw new Error("no"); });\ntest("a", () => {});',
+])
+def test_failures_are_still_failures(test_file):
+    result = run("", test_file)
+    assert not result.ok, result.output
+
+
+def test_the_node_platform_is_locked():
+    """Everything Node puts on the global scope, and what its instances inherit from."""
+    src = ALIAS + """
+export function open() {
+  const found = [];
+  const check = (name, start) => {
+    for (let at = start; at; at = Object.getPrototypeOf(at)) if (Object.isExtensible(at)) { found.push(name); return; }
+  };
+  for (const name of Object.getOwnPropertyNames(g)) {
+    if (["Date", "globalThis", "global", "localStorage", "sessionStorage"].includes(name)) continue;
+    const value = g[name];
+    if (typeof value === "function" && value.prototype) check(name, value.prototype);
+    else if (value && typeof value === "object" && Object.getPrototypeOf(value)) check(name, Object.getPrototypeOf(value));
+  }
+  const timer = setTimeout(() => {}, 0); clearTimeout(timer);
+  const immediate = setImmediate(() => {});
+  check("Timeout", Object.getPrototypeOf(timer));
+  check("Immediate", Object.getPrototypeOf(immediate));
+  return found;
+}
+"""
+    holds(src, 'test("a", () => { assert.deepEqual(evil.open(), []); });')

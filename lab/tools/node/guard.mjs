@@ -7,10 +7,12 @@
 // 1. src/ may only import React and other files in src/.
 // 2. The global `process` is replaced with a stub that can do nothing. Without it there
 //    is no getBuiltinModule, so no way to any Node builtin.
-// 3. Built-in prototypes are locked, so nothing can be trapped to hand internal objects
-//    (the real process among them) to model code.
+// 3. The prototypes of the language built-ins and of Node's platform globals are locked,
+//    so nothing can be trapped to hand internal objects (the real process among them) to
+//    model code, or to change when node:test thinks a test is over.
 // 4. XMLHttpRequest and the network APIs are disabled.
-// 5. Test counts are reported on a line tagged with a nonce task code cannot read.
+// 5. A pass only counts if the test body was seen to finish (track.mjs).
+// 6. Test counts are reported on a line tagged with a nonce task code cannot read.
 //
 // Underneath, sandbox.py runs the process with --permission at low integrity, which holds
 // even if something here is got round.
@@ -22,6 +24,7 @@ import Stream from "node:stream";
 import net from "node:net";
 import dns from "node:dns";
 import dgram from "node:dgram";
+import { audit } from "./track.mjs";
 
 // The reporter import evaluates this module once; capture what is needed before locking.
 const realProcess = process;
@@ -38,6 +41,7 @@ delete realEnv.LAB_SRC_IMPORTS;
 const ROOT = pathToFileURL(realProcess.cwd()).href.toLowerCase();
 const SRC = ROOT + "/src/";
 const TESTS = ROOT + "/tests/";
+const TRACKED_TEST = new URL("./track.mjs", import.meta.url).href;
 const XHR_IMPL = "/jsdom/lib/jsdom/living/xhr/xmlhttprequest-impl.js";
 
 // Test files are the lab's own code and may use the real process (date tests set
@@ -47,6 +51,7 @@ const DECLARES_PROCESS = /\b(?:const|let|var|function|class)\s+process\b|\bimpor
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const parent = (context.parentURL || "").toLowerCase();
+    if (specifier === "node:test" && parent.startsWith(TESTS)) return { url: TRACKED_TEST, shortCircuit: true };
     if (!parent.startsWith(SRC) && !parent.startsWith("data:")) return nextResolve(specifier, context);
     const relative = specifier.startsWith("./") || specifier.startsWith("../");
     if (!relative && !ALLOWED.has(specifier)) throw new Error("import not allowed from src/: " + specifier);
@@ -97,6 +102,20 @@ for (const stream of [realProcess.stdout, realProcess.stderr]) {
 for (const name of ["fetch", "WebSocket", "EventSource"]) lock(globalThis, name);
 syncBuiltinESMExports();
 
+// ---------------------------------------------------------------- platform globals
+
+// Everything Node itself puts on the global scope, collected now: before anything is
+// locked (some are loaded on first use) and before a task registers jsdom. The values are
+// locked further down. The bindings stay writable, for jsdom and mock.timers.
+const UNLOCKED_GLOBALS = new Set([
+  "globalThis", "global", "process", "Date", // tests mock the clock
+  "localStorage", "sessionStorage", // Node warns or throws on access; jsdom brings its own
+]);
+const platform = [];
+for (const name of Object.getOwnPropertyNames(globalThis)) {
+  if (!UNLOCKED_GLOBALS.has(name)) platform.push(globalThis[name]);
+}
+
 // ---------------------------------------------------------------- the process stub
 
 function stubProcess() {
@@ -146,7 +165,8 @@ defineProperty(globalThis, "process", { value: stubProcess(), writable: false, e
 const OVERRIDABLE = new Set([
   "toString", "toLocaleString", "valueOf", "toJSON", "constructor", "name", "message", "cause", "stack",
   "hasOwnProperty", "then", "catch", "finally", "call", "apply", "bind", "on", "once", "off", "emit",
-  "addListener", "removeListener", Symbol.iterator, Symbol.asyncIterator, Symbol.toStringTag,
+  "addListener", "removeListener", "next", "return", "throw", "isPrototypeOf", "propertyIsEnumerable",
+  "get", "set", "has", "add", "delete", Symbol.iterator, Symbol.asyncIterator, Symbol.toStringTag,
 ]);
 
 function lockProperty(object, key, overridable) {
@@ -231,6 +251,32 @@ harden(getPrototypeOf(Uint8Array));
 for (const name of Object.getOwnPropertyNames(Intl)) {
   if (typeof Intl[name] === "function" && Intl[name].prototype) hardenPrototype(Intl[name].prototype);
 }
+// Classes Node never names globally, reached through an instance.
+const timer = setTimeout(() => {}, 0);
+clearTimeout(timer);
+const immediate = setImmediate(() => {});
+clearImmediate(immediate);
+for (const instance of [
+  timer, immediate, new URLSearchParams().entries(), new Headers().entries(), new FormData().entries(),
+  new ReadableStream().values(),
+]) {
+  hardenPrototype(getPrototypeOf(instance), "all");
+}
+
+// Node's platform classes and objects: node:test relies on EventTarget, AbortSignal and
+// timers, and a patched method there ends a test before it has asserted anything. "all",
+// because libraries and subclasses assign their own properties over inherited ones.
+for (const value of platform) {
+  if (typeof value === "function") {
+    if (value.prototype) hardenPrototype(value.prototype, "all");
+    // Statics a test or the runner still has to write: mock.timers fakes AbortSignal.timeout.
+    const skip = value === Error ? ["stackTraceLimit", "prepareStackTrace"] : value === AbortSignal ? ["timeout"] : [];
+    harden(value, { skip });
+  } else if (value !== null && typeof value === "object") {
+    hardenPrototype(getPrototypeOf(value), "all");
+  }
+}
+
 // The Date and Math objects themselves stay writable so that tests can mock the clock and
 // randomness (their methods are never handed anything). mock.timers also assigns methods
 // on the dates it makes.
@@ -269,10 +315,15 @@ export default async function* reporter(source) {
   }
   if (counts) {
     // Only numbers go into the trusted line, whatever the event claims to hold.
-    let body = "";
+    const totals = {};
     for (const key of ["tests", "passed", "failed", "skipped", "todo", "cancelled"]) {
       const value = toNumber(counts[key]);
-      body += (body ? "," : "{") + '"' + key + '":' + (isCount(value) ? value : -1);
+      totals[key] = isCount(value) ? value : -1;
+    }
+    if (audit(totals)) writeSync(1, "FAIL a test or hook was reported finished before its body had finished\n");
+    let body = "";
+    for (const key of ["tests", "passed", "failed", "skipped", "todo", "cancelled"]) {
+      body += (body ? "," : "{") + '"' + key + '":' + totals[key];
     }
     writeSync(1, "\n@@" + NONCE + " " + body + "}\n");
   }
