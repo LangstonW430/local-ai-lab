@@ -160,7 +160,10 @@ function lockProperty(object, key, overridable) {
     defineProperty(object, key, {
       get: () => value,
       set(replacement) {
-        if (this === object) throw new TypeError("built-ins are read-only in task tests");
+        if (this === object) {
+          if (replacement === value) return; // mock.timers assigns a Date method to itself
+          throw new TypeError("built-ins are read-only in task tests");
+        }
         defineProperty(this, key, { value: replacement, writable: true, enumerable: true, configurable: true });
       },
       enumerable: found.enumerable,
@@ -228,10 +231,11 @@ harden(getPrototypeOf(Uint8Array));
 for (const name of Object.getOwnPropertyNames(Intl)) {
   if (typeof Intl[name] === "function" && Intl[name].prototype) hardenPrototype(Intl[name].prototype);
 }
-// Date and Math statics stay replaceable so that tests can mock the clock and randomness.
-hardenPrototype(Date.prototype);
-hardenPrototype(Math);
-for (const name of [...INTRINSICS, "Intl", "globalThis", "global"]) lockProperty(globalThis, name, false);
+// The Date and Math objects themselves stay writable so that tests can mock the clock and
+// randomness (their methods are never handed anything). mock.timers also assigns methods
+// on the dates it makes.
+hardenPrototype(Date.prototype, "all");
+for (const name of [...INTRINSICS, "Math", "Intl", "globalThis", "global"]) lockProperty(globalThis, name, false);
 
 // ---------------------------------------------------------------- reporter
 

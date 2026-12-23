@@ -351,3 +351,33 @@ test("a", () => {{
 }});
 """)
     assert os.listdir(folder) == ["secret.txt"]
+
+
+def test_what_task_tests_may_still_do():
+    src = """
+import { createElement, Component } from "react";
+export class Boundary extends Component {
+  state = { message: "" };
+  static getDerivedStateFromError(error) { return { message: error.message }; }
+  render() { return this.state.message ? createElement("p", null, this.state.message) : this.props.children; }
+}
+export function Broken() { throw new Error("boom"); }
+export const later = (fn) => setTimeout(() => fn(Date.now(), Math.random()), 1000);
+"""
+    holds(src, """
+import { createElement } from "react";
+import { render } from "@testing-library/react";
+import { mock } from "node:test";
+test("mocks, fake timers and error boundaries", () => {
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 5000 });
+  mock.method(Math, "random", () => 0.5);
+  const seen = mock.fn();
+  evil.later(seen);
+  mock.timers.tick(1000);
+  assert.deepEqual(seen.mock.calls[0].arguments, [6000, 0.5]);
+  mock.timers.reset();
+  mock.method(console, "error", () => {});
+  const view = render(createElement(evil.Boundary, null, createElement(evil.Broken)));
+  assert.equal(view.container.textContent, "boom");
+});
+""", SETUP)

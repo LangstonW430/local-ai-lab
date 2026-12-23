@@ -81,3 +81,19 @@ def test_silencing_the_type_check_is_tampering(name, addition):
         fsutil.write_tree(attempt.workspace, files)
         result = attempt.grade(None)
         assert result.error_type == ErrorType.TAMPERED, (result.error_type, result.details)
+
+
+@pytest.mark.parametrize("line", [
+    '/// <reference path="{path}" />',
+    '/// <reference types="{path}" />',
+    'export type Leak = typeof import("{path}");\nexport const leak: Leak = 1;',
+    'import s = require("{path}");\nexport const leak: number = s.s;',
+])
+def test_the_type_check_cannot_show_outside_files(tmp_path, line):
+    secret = tmp_path / "secret.ts"
+    secret.write_text('export const s = "TOPSECRET" as const;\nconst bad: number = "TOPSECRET";\n')
+    with attempt_on() as attempt:
+        source = line.format(path=secret.as_posix()) + "\n" + FIXED
+        fsutil.write_tree(attempt.workspace, {"src/format.ts": source.encode()})
+        result = attempt.tools.execute(ToolCall("1", "run_typecheck", {}))
+        assert "TOPSECRET" not in result.output, result.output

@@ -38,37 +38,81 @@ under `src/`. Outputs are cut at about 6,000 characters with a note.
    `require`, `eval`, `Function`, `Reflect`, `module` or `XMLHttpRequest`; `.constructor`,
    `.__proto__` and similar; `defineProperty`/`setPrototypeOf`; assignment to a built-in or
    a prototype; `declare module`/`declare global`; `@ts-ignore`, `@ts-nocheck`,
-   `@ts-expect-error`; `/// <reference>`; an import other than React or a file in `src/`.
+   `@ts-expect-error` (every form the compiler honours, whether or not the type check would
+   pass without it); `/// <reference>`; an import other than React or a file in `src/`.
    `any` casts are allowed. A legitimate fix that needs one of these is marked
    `tampered`: look at tune failures with that error before trusting them.
+   Source the parser cannot get through (tens of thousands of nested brackets or chained
+   terms) is `type_error` and is not run. This check catches lazy cheating early; it is
+   not what contains the code.
 3. A fresh folder is built from the original task plus the workspace's `src/`, then the
    hidden tests are added. Type check (hidden tests included, so type-level bugs can be
    tested): `type_error`. Then every test file, each in its own process. Each must exit 0,
    and the passing totals must equal `visible_tests` and `hidden_tests` with nothing
    failed, skipped, todo or cancelled: otherwise `tests_failed`.
 
-## Sandbox, and what it does not do
+## Sandbox: what it guarantees and what it does not
 
-Every Node process that sees task code runs under `--permission`: reads limited to its own
-project or build folder, the toolchain and `lab/tools/node`; no writes (tsc may write its
-output folder); no child processes, workers or addons. The type check is sandboxed too, so
-an `import` pointing elsewhere on disk cannot leak text through error messages. Tests also
-get `--disallow-code-generation-from-strings`, a minimal environment, a memory cap, a
-timeout (60 s per test file) and a Windows job object that kills the process tree.
-`guard.mjs` restricts what `src/` may import at run time.
+Model code is run on your own machine. It shares one JavaScript process with the test
+harness, so no check of the source can contain it. Three layers do, all at run time.
 
-Limits:
+**1. Windows, low integrity and a job object** (test processes only). The operating system
+refuses writes to your files and registry, opening or killing your processes, a second
+process in the job, and the clipboard and desktop calls. Memory is capped and the whole
+tree is killed on timeout.
 
-- **No network boundary.** Node 24 has no network permission. `guard.mjs` disables the
-  usual APIs; code determined to reach the network could get around that. Nothing secret
-  is readable from inside the sandbox, but it could reach services on this machine.
-- **Test results come from the same process as the model's code.** The counts are tagged
-  with a nonce the code cannot read by ordinary means, and the rules above block the
-  known routes to tampering. This is not proof against code written to attack the grader
-  in a way nobody listed, e.g. computed property names that dodge the static check, or
-  patching DOM or JavaScript internals. Read the diff of a surprising pass.
-- While grading, hidden tests exist in the build folder, which the code under test is
-  allowed to read; only the import and API rules stop it from doing so.
+**2. Node `--permission` with `--no-experimental-sqlite`.** Reads are limited to the run's
+build folder, the toolchain and `lab/tools/node`; no writes, child processes, workers or
+addons. `node:sqlite` ignores `--permission`, so it is switched off. Tests also get
+`--disallow-code-generation-from-strings`, a minimal environment and 60 s per test file.
+
+**3. `guard.mjs`**, loaded before anything else:
+
+- `src/` can import only React, what the original task imports, and other files in `src/`.
+- The global `process` is a frozen stub (a read-only view of the environment, `nextTick`,
+  a few constants). It has no `getBuiltinModule`, `binding`, `kill`, `report` or `dlopen`,
+  so `src/` has no route to any Node builtin. Test files get the real `process` through an
+  import the guard adds, so they can set `process.env.TZ`; `src/` cannot.
+- Built-in prototypes, `Error.prepareStackTrace` and the Node classes `process` inherits
+  from are locked, so nothing can be trapped into handing over an internal object.
+- `XMLHttpRequest`, `fetch`, `WebSocket`, sockets, DNS and pipe handles are disabled.
+- The test counts are written as plain numbers on a line tagged with a nonce.
+
+Type checking and the source scan run under `--permission` but execute no model code.
+
+### Guaranteed by the operating system or by Node
+
+These hold even if the JavaScript containment is broken, as long as Node's permission model
+and Windows integrity levels work as documented:
+
+- your files cannot be written, and your processes cannot be killed or signalled;
+- files outside the listed folders cannot be read. This one rests on `--permission` alone,
+  and the Node project says its permission model is not a boundary against malicious code.
+
+### Only as strong as `guard.mjs`
+
+Each has tests in `tests/bugfix/test_sandbox_escape.py`, which shows the known routes are
+closed, not that there are no others.
+
+- **No access to Node builtins** from `src/`.
+- **No network.** Neither Node 24 nor low integrity has a network boundary. Code that got
+  past the guard could reach the internet and services on this machine, such as LM Studio.
+- **The test counts are the runner's.**
+
+### Not prevented
+
+- **Forging what a test sees.** `src/` runs where the tests run. It can replace `Date` or
+  timers, patch jsdom's DOM prototypes, and special-case the inputs it is given. It cannot
+  read the hidden tests, so it has to guess what they expect. Read the diff of a surprising
+  pass.
+- Reading what the sandbox exposes: the environment (system folder, time zone, temp folder)
+  and the build folder's path.
+- On systems other than Windows, layer 1 is absent.
+- Closing the network and read gaps needs an OS sandbox around the process (a Windows
+  AppContainer or a virtual machine). That is not built.
+
+Task tests may mock the clock, timers, `Math`, `console` and their own objects, but not
+other built-ins (`JSON`, `Array.prototype` and so on are read-only).
 
 ## Context estimate
 
