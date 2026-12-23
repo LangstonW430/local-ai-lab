@@ -166,9 +166,13 @@ class Prints:
         self.code: list[tuple[str, set[str], int]] = []
         self.files = 0
         self.folders_found = 0
+        self._lengths: tuple[int, set[int]] = (-1, set())
 
     def lengths(self) -> set[int]:
-        return {key.count(" ") + 1 for key in self.runs}
+        # Cached: this runs for every file checked, over tens of thousands of keys.
+        if self._lengths[0] != len(self.runs):
+            self._lengths = (len(self.runs), {key.count(" ") + 1 for key in self.runs})
+        return self._lengths[1]
 
     def add(self, text: str, source: str, floor: tuple[int, int, int]) -> None:
         tokens = words(text)

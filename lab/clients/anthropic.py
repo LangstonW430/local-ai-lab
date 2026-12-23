@@ -261,7 +261,10 @@ class AnthropicClient:
             usage, cost = self._usage(state)
             charge = worst if cost is None else cost
         except (ClientError, ContextOverflow, ClientTimeout) as exc:
-            raise type(exc)(self._scrub(str(exc))) from None
+            clean = type(exc)(self._scrub(str(exc)))
+            if isinstance(exc, ClientTimeout):
+                clean.received = bool(state.blocks)  # nothing at all means a hung API
+            raise clean from None
         except Exception as exc:
             raise ClientError(self._scrub(f"request failed: {exc!r}")) from None
         finally:

@@ -13,10 +13,11 @@ import sys
 from pathlib import Path
 
 ATTRIBUTION = re.compile(
-    r"^\s*(co-authored-by:.*(claude|anthropic)|.*generated with \[?claude code|claude-session:).*$",
+    r"^(\s*co-authored-by:.*(@anthropic\.com|\bclaude\s*<|\bclaude (code|sonnet|opus|haiku|fable)\b)"
+    r"|\W*generated with \[?claude code|\s*claude-session:).*$",
     re.IGNORECASE,
 )
-IDENTITY = re.compile(r"@anthropic\.com|^claude\b", re.IGNORECASE)
+IDENTITY = re.compile(r"@anthropic\.com|^claude($| (code|sonnet|opus|haiku|fable)\b)", re.IGNORECASE)
 NO_COMMIT = "0" * 40
 
 

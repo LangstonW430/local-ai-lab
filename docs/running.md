@@ -40,7 +40,7 @@ that is not cached takes over five minutes, so a long agent loop needs a generou
 ## Running
 
 ```
-uv run python -m lab run --bench study --split tune --harness plain --harness prompt \
+uv run python -m lab run --bench study --split tune --harness plain --harness careful \
     --repeats 3 --seed 1 --batch study-tune-1
 ```
 

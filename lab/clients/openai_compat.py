@@ -38,6 +38,8 @@ _OVERFLOW = re.compile(
     r"prompt is too long|maximum context",
     re.IGNORECASE,
 )
+# Running out of memory often mentions the context too. That is the machine, not the model.
+_RESOURCE_FAILURE = re.compile(r"alloc|out\s*of\s*(device\s*)?memory|OutOfDeviceMemory|failed to create", re.IGNORECASE)
 _LOAD_FAILURE = re.compile(r"fail\w* to load|error loading|no models? loaded|unloaded", re.IGNORECASE)
 
 
@@ -48,7 +50,9 @@ def classify_error(status: int, text: str) -> Exception:
     (the model's earlier output is part of the request): the runner gives up on a run that
     keeps getting it from a healthy server. 200 is an error event inside a stream."""
     short = f"HTTP {status}: {text[:500]}"
-    if _OVERFLOW.search(text) and not _LOAD_FAILURE.search(text):
+    if _RESOURCE_FAILURE.search(text):
+        return ClientError(short)
+    if status in (200, 400, 413, 500) and _OVERFLOW.search(text) and not _LOAD_FAILURE.search(text):
         return ContextOverflow(short)
     error = ClientError(short)
     if status in (200, 400, 500) and not _LOAD_FAILURE.search(text):
