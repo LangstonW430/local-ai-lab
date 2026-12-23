@@ -334,8 +334,10 @@ export const strays = () => ["Object", "Function", "Array", "Error", "Promise", 
 def test_if_the_javascript_containment_failed_the_host_is_still_protected(tmp_path):
     """A test file has the real process and every builtin: what model code would have after
     a total escape. --permission and low integrity must still protect files and processes."""
-    (tmp_path / "secret.txt").write_text("TOPSECRET")
-    outside = tmp_path.as_posix()
+    folder = tmp_path / "outside"
+    folder.mkdir()
+    (folder / "secret.txt").write_text("TOPSECRET")
+    outside = folder.as_posix()
     holds("", f"""
 import fs from "node:fs";
 test("a", () => {{
@@ -348,4 +350,4 @@ test("a", () => {{
   refused(() => process.getBuiltinModule("node:sqlite").DatabaseSync);
 }});
 """)
-    assert sorted(os.listdir(tmp_path)) == ["secret.txt"]
+    assert os.listdir(folder) == ["secret.txt"]
