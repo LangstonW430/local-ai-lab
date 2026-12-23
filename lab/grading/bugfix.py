@@ -41,6 +41,10 @@ def tampering(original: dict[str, bytes], current: dict[str, bytes], links: list
     return problems
 
 
+class Unparseable(Exception):
+    """The changed source cannot be parsed, so it cannot be checked and must not be run."""
+
+
 def original_imports(original: dict[str, bytes], scan: dict) -> tuple[str, ...]:
     """Packages src/ may import: React, plus whatever the task itself already uses."""
     used = {s for name in _sources(original) for s in scan.get(name, {}).get("imports", ())
@@ -58,6 +62,11 @@ def suspicious(original: dict[str, bytes], current: dict[str, bytes]) -> tuple[l
     scan = sandbox.scan_sources(
         {**{f"before/{k}": v for k, v in before.items()}, **{f"after/{k}": v for k, v in after.items()}}
     )
+    broken = sorted(k for k, v in scan.items() if "error" in v)
+    if any(k.startswith("before/") for k in broken):
+        raise sandbox.SandboxError(f"the task's own source cannot be parsed: {broken}")
+    if broken:
+        raise Unparseable([f"{k[6:]}: {scan[k]['error']}" for k in broken])
     allowed = original_imports(original, {k[7:]: v for k, v in scan.items() if k.startswith("before/")})
     old: Counter[str] = Counter()
     new: Counter[str] = Counter()
@@ -130,7 +139,10 @@ def grade_workspace(data: TaskData, workspace: Path) -> GradeResult:
         return GradeResult(False, error_type=ErrorType.TAMPERED, details={"problems": problems[:20]})
     if current == data.project:
         return GradeResult(False, error_type=ErrorType.NO_CHANGE)
-    problems, allowed = suspicious(data.project, current)
+    try:
+        problems, allowed = suspicious(data.project, current)
+    except Unparseable as exc:
+        return GradeResult(False, error_type=ErrorType.TYPE_ERROR, details={"problems": exc.args[0][:20]})
     if problems:
         return GradeResult(False, error_type=ErrorType.TAMPERED, details={"problems": problems[:20]})
     return verdict(data, *build_and_test(data, current, allowed))

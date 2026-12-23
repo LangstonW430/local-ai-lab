@@ -8,7 +8,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lab.grading.bugfix import build_and_test, original_imports, suspicious, tampering, verdict
+from lab.grading.bugfix import (
+    Unparseable, build_and_test, original_imports, suspicious, tampering, verdict)
 from lab.tasks.bugfix import loader
 from lab.tools import sandbox
 
@@ -89,7 +90,11 @@ def validate_task(directory: Path, split: str, repeat: int = 2) -> Report:
     fixed = {**data.project, **data.reference}
     # The reference must be acceptable under the very rules solutions are held to.
     changes = tampering(data.project, fixed, [])
-    flagged, allowed = suspicious(data.project, fixed)
+    try:
+        flagged, allowed = suspicious(data.project, fixed)
+    except Unparseable as exc:
+        report.add("reference breaks the rules", str(exc.args[0]))
+        return report
     for problem in changes + flagged:
         report.add("reference breaks the rules", problem)
     imports = original_imports(data.project, sandbox.scan_sources(

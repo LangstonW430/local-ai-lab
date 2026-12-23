@@ -18,6 +18,7 @@ from typing import Any, Mapping
 
 from lab.core.context import strip_thinking
 from lab.core.types import ErrorType, GradeResult
+from lab.grading.limits import MAX_ANSWER_CHARS, MAX_BAD_BRACES, MAX_OUTPUT_CHARS, encodable
 
 ANSWER_TYPES = ("text", "number", "yesno")
 
@@ -51,6 +52,60 @@ def normalize(text: str) -> str:
     return " ".join(words)
 
 
+# Characters that change what a short technical answer means, so must not be folded away:
+# operators, "!x", a call such as O(n), and a minus between one-letter operands.
+_SYMBOLIC = re.compile(r"[\^~|&=<>\\{}\[\]/+*]|!(?=[\w=(])|(?<!\w)\w\(|(?<!\w)\w\s*-\s*\w(?!\w)")
+# Marks that reverse or qualify an otherwise matching answer ("!x", "~17", "x^2").
+_QUALIFIERS = re.compile(r"[~^]|!(?=[\w=(])")
+_LOOKALIKES = str.maketrans({"\u2212": "-", "\u00d7": "*", "\u2019": "'", "\u2192": "->"})
+_SPELLED = {"\u2260": "!=", "\u2264": "<=", "\u2265": ">="}
+_WRAPPERS = ("**", "__", "`", '"', "'", "*", "$")
+
+
+def strict(text: str) -> str:
+    """Case and spacing folded away; every operator kept."""
+    text = str(text).translate(_LOOKALIKES)
+    for sign, spelled in _SPELLED.items():
+        text = text.replace(sign, spelled)
+    # NFKC would turn a superscript two into a plain 2.
+    text = re.sub(r"[\u00b2\u00b3\u00b9\u2070\u2074-\u2079]+",
+                  lambda m: "^" + unicodedata.normalize("NFKC", m[0]), text)
+    text = unicodedata.normalize("NFKC", text).casefold().strip().rstrip(".").strip()
+    for wrapper in _WRAPPERS:  # markdown and quoting around the whole answer
+        if len(text) > 2 * len(wrapper) and text.startswith(wrapper) and text.endswith(wrapper):
+            text = text[len(wrapper):-len(wrapper)].strip()
+    return " ".join(text.split())
+
+
+def _is_symbolic(candidate: str, answer_type: str) -> bool:
+    text = strict(candidate)
+    if answer_type == "number":  # "100 km/h" and "+5" are ordinary numbers
+        text = re.sub(r"(?<=\d)\s*[a-z]+/[a-z]+(?!\w)|(?<![\w)])\+(?=\d)", " ", text)
+    return bool(_SYMBOLIC.search(text))
+
+
+def normalized_for_ruling(gold: Mapping[str, Any], given: str) -> str:
+    """The form an owner ruling is stored under. It keeps operators where they matter."""
+    candidates = [gold["answer"], *gold.get("variants", [])]
+    if _QUALIFIERS.search(given) or any(_is_symbolic(c, gold["type"]) for c in candidates):
+        return strict(given)
+    return normalize(given)
+
+
+def _grade_symbolic(given: str, candidates: list[str]) -> Verdict:
+    golds = {"".join(strict(c).split()) for c in candidates} - {""}
+    words = strict(given).split()
+    while words:
+        if "".join(words) in golds:
+            return True, False, "exact match"
+        if words[0] not in _FILLER:
+            break
+        words = words[1:]  # "the answer is n^2"
+    loose = f" {normalize(given)} "
+    near = any(normalize(c) and f" {normalize(c)} " in loose for c in candidates)
+    return False, near, "operators differ" if near else "no match"
+
+
 def numbers_in(text: str) -> list[float]:
     return [float(match.replace(",", "")) for match in _NUMBER.findall(text.replace("\u2212", "-"))]
 
@@ -81,16 +136,22 @@ class _Duplicate(Exception):
 
 def parse_output(output: str | None) -> tuple[dict[str, Any] | None, str]:
     """The single JSON object in the output as {answer, document, page}, or (None, why)."""
+    if len(output or "") > MAX_OUTPUT_CHARS:
+        return None, "output too long"
     text = strip_thinking(output or "")
+    if len(text) > MAX_ANSWER_CHARS:
+        return None, "output too long"
     decoder = json.JSONDecoder(object_pairs_hook=_no_duplicates)
     found: list[dict[str, Any]] = []
-    position = text.find("{")
+    position, bad = text.find("{"), 0
     try:
         while position != -1:
             try:
                 value, end = decoder.raw_decode(text, position)
             except json.JSONDecodeError:
-                end = position + 1
+                end, bad = position + 1, bad + 1
+                if bad > MAX_BAD_BRACES:
+                    return None, "too many unmatched braces"
             else:
                 found.append(value)
             position = text.find("{", end)
@@ -98,6 +159,8 @@ def parse_output(output: str | None) -> tuple[dict[str, Any] | None, str]:
         return None, "duplicate key"
     except RecursionError:
         return None, "nested too deeply"
+    except ValueError:  # an integer with more digits than Python will convert
+        return None, "number too large"
     if len(found) != 1:
         return None, "no JSON object" if not found else "more than one JSON object"
     data = found[0]
@@ -112,11 +175,11 @@ def parse_output(output: str | None) -> tuple[dict[str, Any] | None, str]:
         page = int(page)
     if isinstance(page, float) and page.is_integer():
         page = int(page)
-    if not isinstance(page, int) or isinstance(page, bool):
+    if not isinstance(page, int) or isinstance(page, bool) or abs(page) >= 10**9:
         return None, "page must be one whole number"
     if isinstance(answer, bool):
         answer = "yes" if answer else "no"
-    return {"answer": str(answer), "document": document, "page": page}, ""
+    return {"answer": encodable(str(answer)), "document": encodable(document), "page": page}, ""
 
 
 # ---------------------------------------------------------------- answer grading
@@ -203,6 +266,16 @@ def grade_answer(gold: Mapping[str, Any], given: str) -> Verdict:
         return False, False, "answer too long"
     if gold["type"] == "yesno":
         return _grade_yesno(given, candidates)
+    if any(_is_symbolic(c, gold["type"]) for c in candidates):
+        return _grade_symbolic(given, candidates)
+    correct, review, reason = _grade_plain(gold, candidates, given)
+    added = set(_QUALIFIERS.findall(given)) - {m for c in candidates for m in _QUALIFIERS.findall(c)}
+    if correct and added:
+        return False, True, "accepted answer with an added operator"
+    return correct, review, reason
+
+
+def _grade_plain(gold: Mapping[str, Any], candidates: list[str], given: str) -> Verdict:
     if gold["type"] == "number":
         # A listed variant can also match word for word ("a dozen").
         if normalize(given) in {normalize(c) for c in candidates}:
@@ -229,7 +302,7 @@ def grade(
     fingerprint = question_fingerprint(
         gold.get("question", ""), gold["answer"], list(gold.get("variants", [])), gold["type"]
     )
-    normalized = normalize(parsed["answer"])
+    normalized = normalized_for_ruling(gold, parsed["answer"])
     correct, review, reason = grade_answer(gold, parsed["answer"])
     ruled = (rulings or {}).get(ruling_key(fingerprint, normalized))
     if ruled is not None:

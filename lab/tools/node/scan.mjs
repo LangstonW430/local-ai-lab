@@ -103,13 +103,37 @@ function scan(path, source) {
     ts.forEachChild(node, visit);
   };
   visit(file);
-  for (const match of source.matchAll(/(?:\/\/|\/\*)[\s/*]*@ts-(ignore|nocheck|expect-error)/g)) {
-    found.push("@ts-" + match[1] + " comment");
+  // What the compiler itself will honour, including a directive on the last line of a
+  // block comment and any spelling of @ts-nocheck; then anything that merely looks like one.
+  if (file.checkJsDirective && !file.checkJsDirective.enabled) found.push("@ts-nocheck comment");
+  for (const directive of file.commentDirectives ?? []) {
+    found.push("@ts-" + (directive.type === ts.CommentDirectiveType.ExpectError ? "expect-error" : "ignore") + " comment");
+  }
+  for (const match of source.matchAll(/(?:\/\/|\/\*)[\s/*]*@ts-(ignore|nocheck|expect-error)/gi)) {
+    found.push("@ts-" + match[1].toLowerCase() + " comment");
   }
   for (const match of source.matchAll(/^\s*\/\/\/\s*<reference/gm)) found.push("triple-slash reference");
   return { found, imports };
 }
 
+// The output has to stay small whatever the source holds: repeats and long names are cut.
+function bounded({ found, imports }) {
+  const counts = new Map();
+  const kept = found.filter((what) => {
+    counts.set(what, (counts.get(what) ?? 0) + 1);
+    return counts.get(what) <= 100;
+  });
+  return { found: kept, imports: [...new Set(imports.map((s) => s.slice(0, 200)))].slice(0, 100) };
+}
+
 const result = {};
-for (const [path, source] of Object.entries(input.files)) result[path] = scan(path, source);
+for (const [path, source] of Object.entries(input.files)) {
+  try {
+    result[path] = bounded(scan(path, source));
+  } catch (error) {
+    // The parser and the walk below recurse; very deeply nested source overflows them.
+    if (!(error instanceof RangeError)) throw error;
+    result[path] = { found: [], imports: [], error: "too deeply nested to parse" };
+  }
+}
 process.stdout.write(JSON.stringify(result));

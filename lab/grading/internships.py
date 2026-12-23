@@ -23,6 +23,7 @@ from typing import Any
 
 from lab.core.context import strip_thinking
 from lab.core.types import ErrorType, GradeResult
+from lab.grading.limits import MAX_ANSWER_CHARS, MAX_BAD_BRACES, MAX_OUTPUT_CHARS, encodable
 
 ELIGIBLE = ("yes", "no", "unclear")
 FIT = ("strong", "maybe", "no")
@@ -90,13 +91,15 @@ def normalize_deadline(value: Any) -> str | None:
 
 
 def _json_objects(text: str) -> list[dict]:
-    """Top-level JSON objects found anywhere in the text."""
-    decoder, found, position = json.JSONDecoder(), [], 0
+    """Top-level JSON objects found anywhere in the text; none if it is mostly stray braces."""
+    decoder, found, position, bad = json.JSONDecoder(), [], 0, 0
     while (start := text.find("{", position)) >= 0:
         try:
             value, end = decoder.raw_decode(text, start)
         except (ValueError, RecursionError):
-            position = start + 1
+            position, bad = start + 1, bad + 1
+            if bad > MAX_BAD_BRACES:
+                return []
             continue
         if isinstance(value, dict):
             found.append(value)
@@ -108,7 +111,9 @@ def parse_answer(answer: str | None) -> tuple[dict[str, str] | None, str]:
     """(normalized answer, "") or (None, what is wrong with it)."""
     if not answer or not answer.strip():
         return None, "empty answer"
-    complete = [o for o in _json_objects(strip_thinking(answer)) if all(k in o for k in KEYS)]
+    if len(answer) > MAX_OUTPUT_CHARS or len(text := strip_thinking(answer)) > MAX_ANSWER_CHARS:
+        return None, "output too long"
+    complete = [o for o in _json_objects(text) if all(k in o for k in KEYS)]
     if not complete:
         return None, "no JSON object with all of: " + ", ".join(KEYS)
     parsed = []
@@ -124,7 +129,7 @@ def parse_answer(answer: str | None) -> tuple[dict[str, str] | None, str]:
         if not isinstance(reason, str):
             return None, "reason must be a string"
         parsed.append({"eligible": eligible.strip().lower(), "deadline": deadline,
-                       "fit": fit.strip().lower(), "reason": reason})
+                       "fit": fit.strip().lower(), "reason": encodable(reason)})
     if len({(p["eligible"], p["deadline"], p["fit"]) for p in parsed}) > 1:
         return None, "several different answers"
     return parsed[-1], ""

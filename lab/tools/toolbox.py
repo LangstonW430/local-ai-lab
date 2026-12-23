@@ -182,6 +182,8 @@ class BugfixToolBox:
     def _run_typecheck(self, permit: permission.Permit) -> ToolResult:
         compiled = self._build()
         try:
+            if compiled.crashed:
+                return ToolResult(False, "Error: " + clip(compiled.output.strip()))
             if compiled.ok:
                 return ToolResult(True, "Type check passed.")
             return ToolResult(True, "Type check failed:\n" + clip(compiled.output.strip()))
@@ -191,6 +193,8 @@ class BugfixToolBox:
     def _run_tests(self, permit: permission.Permit) -> ToolResult:
         compiled = self._build()
         try:
+            if compiled.crashed:
+                return ToolResult(False, "Error: " + clip(compiled.output.strip()))
             files = sandbox.test_outputs(self.workspace)
             run = sandbox.run_tests(compiled.build, files, self.src_imports)
             summary = f"{run.passed} passed, {run.failed} failed, {run.other} skipped or cancelled"

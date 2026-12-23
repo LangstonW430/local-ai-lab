@@ -80,7 +80,8 @@ use is logged.
 
 The model must reply with `{"eligible","deadline","fit","reason"}`. Code fences,
 surrounding prose and thinking are tolerated. A missing key, an invalid value or several
-different answers is `format_error`, not `wrong_answer`.
+different answers is `format_error`, not `wrong_answer`. So is output over 2,000,000 characters
+(100,000 once thinking is removed) or with more than 1,000 stray `{`.
 
 A run **passes** only if eligible, deadline and fit are all correct. The score is
 `1 - cost`:
