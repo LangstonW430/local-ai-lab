@@ -53,3 +53,17 @@ Newest last. "Check this" marks ones the owner may want to overrule.
 ## Anthropic client
 
 19. Needs `--use-anthropic`, `ANTHROPIC_API_KEY` and `--max-cost-usd`. Never called.
+
+## Open points after review
+
+20. **LM Studio had the Vulkan runtime selected**, not the CPU engine in the brief. The lab
+    records whatever is selected and did not change it. *Check this.*
+21. **The bug-fixing sandbox is not a security boundary.** Model code runs in the test
+    process. Known escapes and forgeries from review are closed; the network is blocked only
+    in JavaScript and read confinement rests on Node's `--permission`. A surprising pass is
+    worth reading the diff of. *Check this.*
+22. **The leak check has limits:** paraphrase, encodings, short quotes and images get through.
+23. **Deny rules are best effort.** Claude Code has no shell sandbox on native Windows, so a
+    script can still reach `locked/`. The build session's own transcripts, under
+    `%USERPROFILE%\.claude\projects`, contain the locked tasks.
+

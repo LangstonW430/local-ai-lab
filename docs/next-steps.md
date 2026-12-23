@@ -6,6 +6,16 @@ Run everything from the repository root in PowerShell.
 estimates from about 100 tokens/s reading and 20 tokens/s writing, with thinking off. Your
 first runs give real numbers; use those.
 
+## 0. Review and publish
+
+Nothing has been pushed. `main` still has only the first commit, with a weak `.gitignore`
+and no hooks, so **do not switch to `main` and commit there** before merging `lab-build`.
+
+```powershell
+git log --oneline main..lab-build
+git push -u origin lab-build      # then merge it into main
+```
+
 ## 1. Load the model and do the first real runs (about 10-20 min)
 
 ```powershell

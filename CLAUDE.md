@@ -8,6 +8,9 @@ Benchmarks local LLMs and harnesses. Public repo. Read `docs/architecture.md` fi
 - anything under `locked/` (locked tasks, locked labels and questions, the access log)
 - anything under `data/transcripts/locked/`
 - locked rows of `data/lab.db` (task ids, details, per-task results)
+- `data/internships/manifest.jsonl` (it lists locked postings too)
+- temporary task copies under `%LOCALAPPDATA%\local-ai-lab`
+- transcripts and file history of earlier Claude Code sessions on this project
 
 Do not run any command with `--allow-locked`. If something needs locked data, tell the
 user the command and let them run it. A locked task you have seen is no longer a test.

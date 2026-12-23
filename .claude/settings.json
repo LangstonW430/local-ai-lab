@@ -4,5 +4,29 @@
     "pr": "",
     "sessionUrl": false
   },
-  "includeCoAuthoredBy": false
+  "includeCoAuthoredBy": false,
+  "permissions": {
+    "deny": [
+      "Read(./locked/**)",
+      "Edit(./locked/**)",
+      "Read(./data/transcripts/locked/**)",
+      "Read(./data/lab.db*)",
+      "Read(./data/internships/manifest.jsonl)",
+      "Read(//**/local-ai-lab/**/locked/**)",
+      "Edit(//**/local-ai-lab/**/locked/**)",
+      "Read(//**/local-ai-lab/**/data/transcripts/locked/**)",
+      "Read(~/AppData/Local/local-ai-lab/**)",
+      "Read(~/.claude/projects/*local-ai-lab*/**/*.jsonl)",
+      "Bash(*--allow-locked*)",
+      "PowerShell(*--allow-locked*)",
+      "Bash(*locked/bugfix*)",
+      "PowerShell(*locked\\bugfix*)",
+      "Bash(*locked/study*)",
+      "PowerShell(*locked\\study*)",
+      "Bash(*locked/internships*)",
+      "PowerShell(*locked\\internships*)",
+      "Bash(*transcripts/locked*)",
+      "PowerShell(*transcripts\\locked*)"
+    ]
+  }
 }
