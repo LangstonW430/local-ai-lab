@@ -28,6 +28,7 @@ from lab.tools import fsutil
 
 TSC_TIMEOUT_S = 180.0
 TEST_TIMEOUT_S = 60.0  # per test file
+SCAN_TIMEOUT_S = 60.0
 MEMORY_LIMIT = 1536 * 1024 * 1024
 _KEEP = 100_000  # characters kept from each end of a process's output
 NODE_DIR = Path(__file__).resolve().parent / "node"
@@ -354,6 +355,7 @@ class Compiled:
     output: str
     build: Path
     timed_out: bool = False
+    crashed: bool = False  # the compiler itself fell over, with no diagnostics
 
 
 def compile_project(project: Path, build: Path) -> Compiled:
@@ -378,7 +380,11 @@ def compile_project(project: Path, build: Path) -> Compiled:
     output = scrub(done.output, project, build)
     if done.timed_out:
         output += "\ntype check timed out"
-    return Compiled(done.code == 0, output, build, done.timed_out)
+    crashed = done.code != 0 and not done.timed_out and "error TS" not in output
+    if crashed and ("RangeError" in output or "heap out of memory" in output):
+        # The stack trace is the compiler's own and says nothing about the code.
+        output = "the type checker crashed: the source is too deeply nested or too large to check"
+    return Compiled(done.code == 0, output, build, done.timed_out, crashed)
 
 
 @dataclass
@@ -478,8 +484,8 @@ def run_tests(build: Path, files: list[str], src_imports: tuple[str, ...] = RUNT
     return result
 
 
-def scan_sources(files: dict[str, str]) -> dict[str, dict[str, list[str]]]:
-    """Parse TypeScript sources: {path: {"imports": [...], "found": [...]}}."""
+def _scan(files: dict[str, str]) -> dict | None:
+    """One run of the scanner, or None if it died, hung or printed something else."""
     modules = toolchain_modules()
     script = NODE_DIR / "scan.mjs"
     compiler = modules / "typescript" / "lib" / "typescript.js"
@@ -487,8 +493,26 @@ def scan_sources(files: dict[str, str]) -> dict[str, dict[str, list[str]]]:
     cwd = Path(os.path.realpath(work_base()))
     done = run_node(
         ["--permission", *_read_flags(NODE_DIR, modules), str(script)],
-        cwd=cwd, timeout_s=TSC_TIMEOUT_S, stdin=payload,
+        cwd=cwd, timeout_s=SCAN_TIMEOUT_S, stdin=payload,
     )
     if done.code != 0:
-        raise SandboxError(f"source scan failed: {done.output[-500:]}")
-    return json.loads(done.output[done.output.index("{"):])
+        return None
+    try:
+        return json.loads(done.output[done.output.index("{"):])
+    except (ValueError, RecursionError):
+        return None
+
+
+def scan_sources(files: dict[str, str]) -> dict[str, dict]:
+    """Parse TypeScript sources: {path: {"imports": [...], "found": [...]}}.
+
+    A file the scanner cannot get through (the source is model output) also has "error".
+    SandboxError means the scanner does not work at all.
+    """
+    result = _scan(files)
+    if result is not None:
+        return result
+    if _scan({"probe.ts": "export {};"}) is None:
+        raise SandboxError("the source scan does not run")
+    failed = {"imports": [], "found": [], "error": "could not be parsed"}
+    return {name: (_scan({name: source}) or {}).get(name, failed) for name, source in files.items()}
