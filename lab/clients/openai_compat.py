@@ -26,6 +26,7 @@ from lab.core.types import (
     ChatRequest,
     ChatResponse,
     ClientError,
+    ClientTimeout,
     ContextOverflow,
     Message,
     ToolCall,
@@ -41,11 +42,18 @@ _LOAD_FAILURE = re.compile(r"fail\w* to load|error loading|no models? loaded|unl
 
 
 def classify_error(status: int, text: str) -> Exception:
-    """Context overflow is a result; everything else is infrastructure."""
+    """Context overflow is a result; everything else is infrastructure.
+
+    A ClientError with `server_reply` set is one that the request itself may have caused
+    (the model's earlier output is part of the request): the runner gives up on a run that
+    keeps getting it from a healthy server. 200 is an error event inside a stream."""
     short = f"HTTP {status}: {text[:500]}"
     if _OVERFLOW.search(text) and not _LOAD_FAILURE.search(text):
         return ContextOverflow(short)
-    return ClientError(short)
+    error = ClientError(short)
+    if status in (200, 400, 500) and not _LOAD_FAILURE.search(text):
+        error.server_reply = status
+    return error
 
 
 def parse_arguments(raw: str) -> dict[str, Any] | None:
@@ -215,6 +223,16 @@ def _stream_once(url: str, body: dict[str, Any], timeout_s: float) -> ChatRespon
     payload = json.dumps(body).encode("utf-8")
     state = _Accumulator()
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+    try:
+        return _read_stream(url, payload, headers, timeout_s, state)
+    except ClientTimeout as exc:
+        # Tells the runner a slow model from a server that sends nothing at all.
+        exc.received = state.first_token_at is not None
+        raise
+
+
+def _read_stream(url: str, payload: bytes, headers: dict[str, str], timeout_s: float,
+                 state: _Accumulator) -> ChatResponse:
     with exchange("POST", url, timeout_s=timeout_s, body=payload, headers=headers) as ex:
         if ex.status != 200:
             raise classify_error(ex.status, ex.read_body().decode("utf-8", errors="replace"))

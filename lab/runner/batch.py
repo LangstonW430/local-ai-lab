@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from lab.core.access import require_access, shows_task_detail
 from lab.core.config import lab_root, transcript_path
-from lab.core.context import HarnessContext, LimitReached, Transcript
+from lab.core.context import HarnessContext, LimitReached, Transcript, clean
 from lab.core.harness import HarnessConfig, create_harness, load_config
 from lab.core.types import (
     Bench,
@@ -30,12 +30,20 @@ from lab.core.types import (
     Task,
 )
 from lab.runner.lock import model_lock
+from lab.reports.data import load_batch, side
+from lab.reports.report import pct
 from lab.runner.preflight import check_fit, check_server, describe
 from lab.tools.sandbox import SandboxError
 from lab.storage import Store
 
 MAX_CONSECUTIVE_INFRA = 3
 HANG_GRACE_S = 30.0
+# A call that got nothing back counts as a hung server only if it had this long (or half
+# the run's time limit, if that is less): the last seconds of a run prove nothing.
+MIN_HANG_WINDOW_S = 60.0
+# A run that a healthy server answered with an error this often is a failed run.
+MAX_SERVER_FAILURES = 3
+SERVER_ERROR = "server_error"
 _NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$")
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
 # Recorded when a batch starts; resuming with a different value is refused.
@@ -78,7 +86,6 @@ class Summary:
     ran: int = 0
     infra_errors: int = 0
     stopped: str | None = None  # why the batch ended early
-    passed: dict[str, list[int]] = field(default_factory=dict)  # harness -> [passed, done]
 
     @property
     def exit_code(self) -> int:
@@ -97,14 +104,31 @@ def derive_seed(seed: int, repeat: int) -> int:
     return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF
 
 
+def balanced_orders(n: int) -> list[list[int]]:
+    """A Williams design: over these orders every item is in every position, and follows
+    every other item, equally often. n orders when n is even, 2n when odd."""
+    first, low, high = [0], 1, n - 1
+    while len(first) < n:
+        first.append(low)
+        low += 1
+        if len(first) < n:
+            first.append(high)
+            high -= 1
+    orders = [[(item + shift) % n for item in first] for shift in range(n)]
+    if n % 2 and n > 1:
+        orders += [order[::-1] for order in orders]
+    return orders
+
+
 def plan_runs(tasks: list[Task], configs: list[HarnessConfig], repeats: int) -> list[Planned]:
-    """Repeats outermost, so a batch cut short still covers every task. The harness that
-    goes first rotates with each task and repeat, spreading cache and drift effects."""
+    """Repeats outermost, so a batch cut short still covers every task. The harness order
+    changes with each task and repeat, spreading cache and drift effects."""
+    orders = balanced_orders(len(configs))
     plan = []
     for repeat in range(repeats):
         for index, task in enumerate(tasks):
-            shift = (index + repeat) % len(configs)
-            plan += [Planned(task, config, repeat) for config in configs[shift:] + configs[:shift]]
+            order = orders[(index + repeat) % len(orders)]
+            plan += [Planned(task, configs[i], repeat) for i in order]
     return plan
 
 
@@ -151,7 +175,8 @@ class _Guard:
     """Sits between HarnessContext and the client, so that an infrastructure failure the
     harness swallows still counts, and an abandoned harness cannot keep calling."""
 
-    def __init__(self, client: ModelClient):
+    def __init__(self, client: ModelClient, expected: ServerInfo | None = None, time_limit_s: float = 0.0):
+        self.expected, self.time_limit_s = expected, time_limit_s
         self.client = client
         self.name = client.name
         self.failure: ClientError | None = None
@@ -165,8 +190,17 @@ class _Guard:
             raise LimitReached(ErrorType.TIMEOUT)
         try:
             return self.client.chat(request, timeout_s=timeout_s)
-        except (ContextOverflow, ClientTimeout):
+        except ContextOverflow:
             raise
+        except ClientTimeout as exc:
+            window = min(MIN_HANG_WINDOW_S, self.time_limit_s / 2)
+            if not getattr(exc, "received", True) and timeout_s >= window:
+                self.failure = ClientError("the server sent nothing before the deadline")
+            elif not healthy(self.client, self.expected):
+                self.failure = ClientError("the call timed out and the server then failed its health check")
+            else:
+                raise
+            raise self.failure from exc
         except ClientError as exc:
             self.failure = exc
             raise
@@ -175,11 +209,24 @@ class _Guard:
             raise self.failure from exc
 
 
+def healthy(client: ModelClient, expected: ServerInfo | None) -> bool:
+    """Reachable, with the same model and context still loaded."""
+    try:
+        info = client.server_info()
+    except Exception:
+        return False
+    if not info.reachable or info.model_id is None:
+        return False
+    return expected is None or (info.model_id, info.context_length) == (
+        expected.model_id, expected.context_length)
+
+
 @dataclass
 class _Outcome:
     status: str
     fields: dict[str, Any]
     budget_exhausted: bool = False
+    server_replied: bool = False  # an error reply that the run itself may have caused
 
 
 def _run_harness(config: HarnessConfig, ctx: HarnessContext, wait_s: float) -> tuple[bool, Any, BaseException | None]:
@@ -208,10 +255,11 @@ def execute_run(
     seed: int,
     transcript_file: Path,
     hang_grace_s: float = HANG_GRACE_S,
+    expected: ServerInfo | None = None,
 ) -> _Outcome:
     """One attempt. Never raises for anything the harness, model or grader does."""
     task, config = planned.task, planned.config
-    guard = _Guard(client)
+    guard = _Guard(client, expected, config.timeout_s)
     ctx: HarnessContext | None = None
     manager = None
     elapsed = 0.0
@@ -229,6 +277,10 @@ def execute_run(
         if isinstance(error, KeyboardInterrupt):
             raise error
 
+        if transcript.failure is not None:  # even if the harness swallowed it
+            return _Outcome("infra_error", {**_measured(ctx, elapsed), "details": {
+                "infra": f"cannot write the transcript: {transcript.failure}"}})
+
         if guard.failure is not None:
             from lab.clients.anthropic import BudgetExceeded
 
@@ -236,6 +288,7 @@ def execute_run(
                 "infra_error",
                 {**_measured(ctx, elapsed), "details": {"infra": str(guard.failure)[:2000]}},
                 budget_exhausted=isinstance(guard.failure, BudgetExceeded),
+                server_replied=getattr(guard.failure, "server_reply", None) is not None,
             )
 
         if isinstance(error, SandboxError):
@@ -256,7 +309,7 @@ def execute_run(
             details["traceback"] = "".join(traceback.format_exception(error))[-4000:]
         else:
             try:
-                answer = result.answer
+                answer = clean(result.answer)
                 if answer is not None and not isinstance(answer, str):
                     raise TypeError("HarnessResult.answer must be a string or None")
             except (AttributeError, TypeError) as exc:
@@ -330,6 +383,10 @@ def run_batch(
         raise BatchError("--repeats must be at least 1")
     configs = load_configs(spec.harnesses, spec.bench)
     with model_lock():
+        # Transcript folders are named after the batch and NTFS ignores case.
+        for other in store.list_batches():
+            if other["id"] != spec.batch and other["id"].casefold() == spec.batch.casefold():
+                raise BatchError(f"batch name {spec.batch!r} differs only in case from {other['id']!r}")
         return _run_locked(spec, bench, client, store, configs, out, hang_grace_s)
 
 
@@ -385,6 +442,9 @@ def _run_locked(spec, bench, client, store, configs, out, hang_grace_s) -> Summa
         "harnesses": {c.name: [c.version, c.content_hash] for c in configs},
         "tasks": {t.id: t.fingerprint for t in tasks},
     }
+    if spec.split == "check":
+        # Reports show a check result only once the plan covers all of these.
+        config["split_tasks"] = sorted(t.id for t in bench.load_tasks(spec.split))
     existing = store.get_batch(spec.batch)
     if existing:
         _check_resume(existing["config"], config, spec)
@@ -395,7 +455,10 @@ def _run_locked(spec, bench, client, store, configs, out, hang_grace_s) -> Summa
 
     plan = plan_runs(tasks, configs, spec.repeats)
     done = store.done_keys(spec.batch)
-    todo = [p for p in plan if p.key not in done]
+    before = store.open_runs(spec.batch)
+    # Runs that failed for infrastructure reasons go last, so they cannot block the others.
+    todo = sorted((p for p in plan if p.key not in done),
+                  key=lambda p: before.get(p.key, ("", 0))[0] == "infra_error")
     detail = shows_task_detail(spec.split)
     summary = Summary(planned=len(plan), skipped_done=len(plan) - len(todo))
     out(f"batch {spec.batch}: {len(plan)} runs planned, {summary.skipped_done} already done")
@@ -430,7 +493,13 @@ def _run_locked(spec, bench, client, store, configs, out, hang_grace_s) -> Summa
             outcome = _Outcome("infra_error", {"details": {"infra": current.detail}})
         else:
             with contextlib.nullcontext() if detail else _muted():
-                outcome = execute_run(bench, planned, client, seed, path, hang_grace_s)
+                outcome = execute_run(bench, planned, client, seed, path, hang_grace_s, expected=info)
+        if outcome.server_replied and healthy(client, info):
+            failures = before.get(planned.key, ("", 0))[1] + 1
+            outcome.fields["server_failures"] = failures
+            if failures >= MAX_SERVER_FAILURES:
+                outcome.status = "done"
+                outcome.fields.update(passed=False, score=None, error_type=SERVER_ERROR, review_flag=False)
         store.finish_run(run_id, outcome.status, **outcome.fields)
 
         summary.ran += 1
@@ -445,9 +514,6 @@ def _run_locked(spec, bench, client, store, configs, out, hang_grace_s) -> Summa
             out(f"{label} infrastructure error{why} (will be retried on resume)")
         else:
             consecutive = 0
-            tally = summary.passed.setdefault(planned.config.name, [0, 0])
-            tally[0] += bool(outcome.fields["passed"])
-            tally[1] += 1
             if detail:
                 verdict = "PASS" if outcome.fields["passed"] else f"FAIL ({outcome.fields['error_type']})"
                 out(f"{label} {verdict} {outcome.fields['total_time_s']:.0f}s")
@@ -476,12 +542,18 @@ def _settings_json(config: HarnessConfig) -> str:
 
 
 def _print_summary(spec, store: Store, configs, summary: Summary, out) -> None:
-    """Pass rates over the whole batch, including runs finished in earlier sessions."""
-    rows = store.query_runs(batch=spec.batch, status="done", allow_locked=spec.split == "locked")
+    """Pass rates over the whole batch, including runs finished in earlier sessions, by the
+    same definition as `lab report`."""
+    batch = load_batch(store, spec.batch, allow_locked=spec.split == "locked", action="run summary")
     if summary.stopped:
         out(f"stopped: {summary.stopped}")
+    hidden = batch.hidden_reason()
+    if hidden:
+        out(f"pass rates hidden: {hidden}")
+        return
     for config in configs:
-        mine = [r for r in rows if r["harness"] == config.name]
-        passed = sum(bool(r["passed"]) for r in mine)
-        rate = f"{passed / len(mine):.0%}" if mine else "n/a"
-        out(f"{config.name}: pass rate {rate} ({passed}/{len(mine)} finished runs)")
+        mine = side(batch, config.name)
+        passed = sum(bool(r["passed"]) for r in mine.done)
+        missing = f"  INCOMPLETE: {mine.excluded} planned run(s) missing" if mine.excluded else ""
+        out(f"{config.name}: pass rate {pct(mine.pass_rate())} (mean over {len(mine.by_task())} tasks; "
+            f"{passed}/{len(mine.done)} finished runs passed){missing}")

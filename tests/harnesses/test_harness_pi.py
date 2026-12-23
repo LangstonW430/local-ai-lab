@@ -134,3 +134,19 @@ def test_a_missing_or_wrong_install_is_not_blamed_on_the_model(tmp_path):
     harness = variant(tmp_path, "pi", pi_version='"0.0.0"')
     rows, _ = run(harness, bugfix_bench(), FakeClient(["x"]))
     assert rows[0]["status"] == "infra_error" and "npm ci" in rows[0]["details"]["infra"]
+
+
+def test_stale_temporary_folders_are_swept():
+    hooks = _module(load_config("pi"))
+    root = work_root()
+    dead, alive, fresh = root / "pi-dead", root / "pi-alive", root / "pi-fresh"
+    for folder in (dead, alive, fresh):
+        folder.mkdir(parents=True)
+    process = subprocess.Popen([shutil.which("node"), "-e", ""])
+    process.wait()
+    (dead / "owner").write_text(str(process.pid))
+    import os
+
+    (alive / "owner").write_text(str(os.getpid()))
+    hooks.sweep_stale(root)
+    assert not dead.exists() and alive.exists() and fresh.exists()

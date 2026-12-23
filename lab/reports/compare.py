@@ -15,6 +15,8 @@ from lab.storage import Store
 
 BOOTSTRAP = 10_000
 FEW_TASKS = 10
+MIN_TASKS = 8  # fewer paired tasks than this: never GAIN or LOSS
+ALPHA = 0.05  # the sign test must reach this too
 # A difference in any of these means the two sides did not run on the same setup.
 SETUP = ("client", "model_id", "model_file_hash", "context_length", "engine", "engine_version")
 SAMPLING = ("temperature", "top_p", "thinking_requested", "max_tokens")
@@ -92,11 +94,15 @@ class Noise:
     changed: int  # tasks whose rate differed
     tasks: int
     source: str
+    # Same batch seed and nothing differed: the runs were replays, which measure nothing.
+    deterministic: bool = False
 
 
 def noise_between(a: Side, b: Side) -> Noise | None:
     """An A/A pair: the same harness files, tasks and setup, run as two batches."""
     if a.batch.id == b.batch.id or a.harness_hash != b.harness_hash:
+        return None
+    if a.excluded or b.excluded:
         return None
     if (a.batch.bench, a.batch.split) != (b.batch.bench, b.batch.split) or match(a, b).blocking:
         return None
@@ -104,7 +110,12 @@ def noise_between(a: Side, b: Side) -> Noise | None:
     if not pairs:
         return None
     gap = abs(statistics.fmean(y - x for x, y in pairs.values()))
-    return Noise(gap, sum(x != y for x, y in pairs.values()), len(pairs), f"{a.label} vs {b.label}")
+    changed = sum(x != y for x, y in pairs.values())
+    # On check only the pass rates may be looked at.
+    same = gap == 0 if not shows_task_detail(a.batch.split) else changed == 0
+    seed = a.batch.config.get("seed")
+    return Noise(gap, changed, len(pairs), f"{a.label} vs {b.label}",
+                 same and seed == b.batch.config.get("seed"))
 
 
 def applies(a: Side, base: Side) -> bool:
@@ -113,7 +124,8 @@ def applies(a: Side, base: Side) -> bool:
 
 
 def find_noise(store: Store, sides: list[Side], allow_locked: bool) -> Noise | None:
-    """The largest gap among all A/A pairs of the harnesses being compared."""
+    """The largest gap among all A/A pairs of the harnesses being compared. A deterministic
+    pair is returned only if there is nothing better, so that compare can say why."""
     bench, split = sides[0].batch.bench, sides[0].batch.split
     batches: list[Batch] = [
         load_batch(store, row["id"], allow_locked=allow_locked, action="compare (noise)")
@@ -133,23 +145,31 @@ def find_noise(store: Store, sides: list[Side], allow_locked: bool) -> Noise | N
                 if candidate.done and applies(candidate, sides[0]):
                     same.append(candidate)
         found += [n for x, y in combinations(same, 2) if (n := noise_between(x, y))]
-    return max(found, key=lambda n: (n.gap, n.changed), default=None)
+    return max(found, key=lambda n: (not n.deterministic, n.gap, n.changed), default=None)
 
 
-def verdict(gain: float, interval: tuple[float, float] | None, noise: Noise | None) -> str:
+def verdict(gain: float, interval: tuple[float, float] | None, noise: Noise | None,
+            tasks: int, better: int = 0, worse: int = 0) -> str:
     """interval is None on the check split, where only pass rates may be used."""
-    if noise is None:
+    if noise is None or noise.deterministic:
         return "NOISE UNMEASURED: no gain is claimed. Run an A/A pair (docs/comparing.md)."
     if abs(gain) <= noise.gap + 1e-12:
         return f"WITHIN NOISE: the difference is not larger than the A/A gap ({noise.gap * 100:.1f} points)."
     word = "gain" if gain > 0 else "loss"
+    above = f"above the A/A gap ({noise.gap * 100:.1f} points)"
+    if tasks < MIN_TASKS:
+        return f"INCONCLUSIVE: {above}, but {tasks} tasks are too few (at least {MIN_TASKS} are needed)."
     if interval is None:
-        return (f"{word} larger than the A/A gap ({noise.gap * 100:.1f} points). Uncertainty over tasks "
-                "is not shown on check; confirm on tune.")
+        return (f"INCONCLUSIVE on its own: the {word} is {above}, but check shows no evidence over "
+                "tasks. Confirm on tune.")
     if interval[0] <= 0 <= interval[1]:
-        return "NOT SHOWN: above the A/A gap, but the interval over tasks includes zero. More tasks are needed."
-    return (f"{word.upper()}: above the A/A gap ({noise.gap * 100:.1f} points) and the interval over tasks "
-            "excludes zero.")
+        return f"INCONCLUSIVE: {above}, but the interval over tasks includes zero."
+    agrees = better > worse if gain > 0 else worse > better
+    p = sign_test(better, worse)
+    if not agrees or p >= ALPHA:
+        return (f"INCONCLUSIVE: {above}, but the sign test does not agree "
+                f"({better} better, {worse} worse, p = {p:.3f}).")
+    return f"{word.upper()}: {above}, the interval over tasks excludes zero and the sign test agrees."
 
 
 def resolve(store: Store, spec: str, allow_locked: bool) -> Side:
@@ -162,6 +182,8 @@ def resolve(store: Store, spec: str, allow_locked: bool) -> Side:
                               f"(one of {', '.join(map(printable, batch.harnesses))})")
         harness = batch.harnesses[0]
     result = side(batch, harness)
+    if result.hidden:  # --force does not lift this
+        raise ReportError(f"{result.label}: {result.hidden}")
     if not result.done:
         raise ReportError(f"{result.label} has no finished runs")
     return result
@@ -172,13 +194,25 @@ def compare_pair(base: Side, new: Side, noise: Noise | None, force: bool) -> str
     # A pass rate over part of the check tasks, next to the full one, reveals single tasks.
     if not shows_task_detail(base.batch.split) and base.task_hashes() != new.task_hashes():
         raise ReportError("on the check split both sides need results for exactly the same, unchanged tasks")
-    if found.blocking and not force:
-        raise ReportError(f"{base.label} and {new.label} are not comparable:\n  " + "\n  ".join(found.blocking)
-                          + "\n--force compares the identical tasks anyway, without a verdict.")
+    incomplete = [f"{s.label} has {s.excluded} planned run(s) missing from the result "
+                  "(run the batch again)" for s in (base, new) if s.excluded]
+    if (found.blocking or incomplete) and not force:
+        raise ReportError(f"{base.label} and {new.label} are not comparable:\n  "
+                          + "\n  ".join(found.blocking + incomplete)
+                          + "\n--force compares the identical tasks anyway: no verdict if the setups "
+                          "differ, a loudly labelled one if runs are missing.")
     lines = [f"baseline  {base.label}", f"candidate {new.label}"]
     lines += [w for s in (base, new) if (w := exclusion_warning(s))]
     lines += [f"!!! MISMATCH: {m}" for m in found.blocking]
+    lines += [f"!!! INCOMPLETE: {m}" for m in incomplete]
     lines += [f"WARNING: {m}" for m in found.flags]
+    seen = [{r["thinking"] for r in s.done} - {None} for s in (base, new)]
+    if seen[0] != seen[1]:
+        lines.append("WARNING: observed thinking differs between the sides (see lab report)")
+    if noise is not None and noise.deterministic:
+        lines.append(f"WARNING: the A/A pair ({noise.source}) used the same seed and gave identical results, "
+                     "so it measures no noise. Run it with another --seed (docs/comparing.md).")
+    forced = "FORCED ON INCOMPLETE DATA (missing runs can flip this): " if incomplete else ""
     pairs = paired(base, new)
     if not pairs:
         raise ReportError("the two sides share no identical task")
@@ -191,7 +225,7 @@ def compare_pair(base: Side, new: Side, noise: Noise | None, force: bool) -> str
         lines.append("verdict: NO CLAIM: the setups differ (see MISMATCH above).")
         return "\n".join(lines)
     if not shows_task_detail(base.batch.split):
-        lines.append(f"verdict: {verdict(gain, None, noise)}")
+        lines.append(f"verdict: {forced}{verdict(gain, None, noise, len(pairs))}")
         return "\n".join(lines)
 
     differences = [y - x for x, y in pairs.values()]
@@ -202,10 +236,10 @@ def compare_pair(base: Side, new: Side, noise: Noise | None, force: bool) -> str
         f"tasks better {better}, worse {worse}, same {len(pairs) - better - worse} "
         f"(sign test p = {sign_test(better, worse):.3f})",
         f"time per solved task: {time_per_solved(base.done)} -> {time_per_solved(new.done)}",
-        "noise: unmeasured" if noise is None else
+        "noise: unmeasured" if noise is None or noise.deterministic else
         f"noise: A/A gap {noise.gap * 100:.1f} points, {noise.changed} of {noise.tasks} tasks changed "
         f"({noise.source})",
-        f"verdict: {verdict(gain, (low, high), noise)}",
+        f"verdict: {forced}{verdict(gain, (low, high), noise, len(pairs), better, worse)}",
     ]
     if len(pairs) < FEW_TASKS:
         lines.append(f"WARNING: only {len(pairs)} tasks. Treat any verdict as a hint.")

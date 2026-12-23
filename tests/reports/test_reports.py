@@ -141,11 +141,15 @@ def test_check_split_never_compares_partial_task_sets(harnesses, monkeypatch):
     monkeypatch.setattr("lab.runner.batch.select_tasks", any_subset)
     batch("c", [harnesses["base"]], passing(0), split="check")
     batch("d", [harnesses["new"]], passing(0), split="check", task_ids=[f"task-{i}" for i in range(11)])
-    with pytest.raises(ReportError, match="exactly the same"):
+    with pytest.raises(ReportError, match="whole check split"):
         versus("c", "d", force=True)
     batch("one", [harnesses["base"]], passing(0), split="check", task_ids=["task-0"])
-    with pytest.raises(ReportError, match="fewer than"):
-        report("one")
+    text = report("one")
+    assert "fewer than" in text and "%" not in text
+    # Each whole in its own day, but the split grew in between.
+    batch("e", [harnesses["new"]], passing(0), split="check", bench=Bench(TASKS + 1, split="check"))
+    with pytest.raises(ReportError, match="exactly the same"):
+        versus("c", "e", force=True)
 
 
 def test_locked_needs_the_flag_and_is_logged(harnesses):
