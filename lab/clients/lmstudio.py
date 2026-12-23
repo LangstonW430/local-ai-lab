@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from lab.clients.openai_compat import request_body, stream_chat
-from lab.clients.transport import get_json
+from lab.clients.transport import get_json, warn_if_unencrypted
 from lab.core.types import ChatRequest, ChatResponse, ClientError, ServerInfo
 
 _AUTO = "auto"
@@ -86,6 +86,7 @@ class LMStudioClient:
         models_dir: str | os.PathLike | None = None,
     ):
         self.url = url.rstrip("/")
+        warn_if_unencrypted(self.url)
         self.wanted_model = model
         self.models_dir = Path(models_dir) if models_dir else Path.home() / ".lmstudio" / "models"
         local = urlsplit(self.url).hostname in ("localhost", "127.0.0.1", "::1")

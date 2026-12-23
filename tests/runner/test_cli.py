@@ -41,3 +41,15 @@ def test_anthropic_is_not_used_without_confirmation(tmp_path, capsys, monkeypatc
     assert lab_cli.main(args) == 2
     out = capsys.readouterr()
     assert "Estimate" in out.out and "not confirmed" in out.err
+
+
+def test_the_anthropic_cap_covers_earlier_sessions_of_a_batch(tmp_path, capsys, monkeypatch, isolated_lab):
+    harness = write_harness(tmp_path, "plain")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr("builtins.input", lambda prompt: "no")
+    (isolated_lab / "data").mkdir()
+    (isolated_lab / "data" / "anthropic_spend.json").write_text('{"x": 0.75}', encoding="utf-8")
+    args = ["run", "--bench", "study", "--harness", harness, "--batch", "x", "--client", "anthropic",
+            "--use-anthropic", "--max-cost-usd", "1"]
+    assert lab_cli.main(args) == 2
+    assert "Already spent on this batch: $0.7500" in capsys.readouterr().out

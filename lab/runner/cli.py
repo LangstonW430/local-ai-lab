@@ -7,7 +7,7 @@ import tomllib
 
 from lab.clients import CLIENTS, make_client
 from lab.core.access import require_access
-from lab.core.config import load_settings, repo_root
+from lab.core.config import data_dir, load_settings, repo_root
 from lab.core.harness import load_config
 from lab.core.types import SPLITS
 from lab.runner.batch import BatchSpec, load_configs, plan_runs, run_batch, select_tasks
@@ -22,7 +22,7 @@ def _common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--allow-locked", action="store_true", help="use the locked split (logged)")
     parser.add_argument("--model", help="LM Studio: which loaded model. Anthropic: model id")
     parser.add_argument("--use-anthropic", action="store_true", help="allow the paid Anthropic API")
-    parser.add_argument("--max-cost-usd", type=float, help="hard spending cap for the Anthropic API")
+    parser.add_argument("--max-cost-usd", type=float, help="hard spending cap for the Anthropic API, per batch")
 
 
 def _client(args: argparse.Namespace):
@@ -45,6 +45,8 @@ def _run(args: argparse.Namespace) -> int:
         if args.client == "anthropic":
             from lab.clients.anthropic import confirm_cost
 
+            # The cap covers the whole batch, including what earlier sessions spent.
+            client.resume_spend(data_dir() / "anthropic_spend.json", spec.batch, store.batch_cost(spec.batch))
             configs = load_configs(spec.harnesses, spec.bench)
             tasks = select_tasks(bench, spec.split, spec.task_ids)
             done = store.done_keys(spec.batch)
@@ -56,7 +58,7 @@ def _run(args: argparse.Namespace) -> int:
             confirm_cost(client, calls, yes=args.yes)
         summary = run_batch(spec, bench, client, store)
         if args.client == "anthropic":
-            print(f"spent this session: ${client.spent_usd:.4f}")
+            print(f"spent on this batch so far: ${client.spent_usd:.4f}")
     return summary.exit_code
 
 

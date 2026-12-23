@@ -95,8 +95,9 @@ calls need its Jinja template support.
 
 ## Anthropic API (optional, costs money)
 
-Off by default. All of these are needed: `--use-anthropic` (or `[anthropic] enabled =
-true`), `ANTHROPIC_API_KEY`, `--max-cost-usd`, and a yes to the printed estimate (`--yes`).
+Off by default. All of these are needed: `--use-anthropic`, `ANTHROPIC_API_KEY`,
+`--max-cost-usd`, and a yes to the printed estimate (`--yes`). No setting in `lab.toml`
+stands in for the flag.
 
 ```
 uv run python -m lab run --client anthropic --use-anthropic --max-cost-usd 0.50 \
@@ -104,8 +105,10 @@ uv run python -m lab run --client anthropic --use-anthropic --max-cost-usd 0.50 
 ```
 
 - Prices are in one table in `lab/clients/anthropic.py`, checked 2026-12-22.
-- The cap is per command, not per batch: resuming starts a new allowance. A request is
-  refused if its worst case (prompt bytes as tokens, full `max_tokens`) would pass the cap.
+- The cap is per batch: resuming counts what the batch already spent (kept in
+  `data/anthropic_spend.json`). A request is refused if its worst case (prompt bytes as
+  tokens, full `max_tokens`) would pass the cap. A request that fails after it was sent is
+  counted at that worst case unless the API definitely rejected it (HTTP 4xx or 529).
 - The API version used takes no temperature, top_p or seed, and most models cannot turn
   thinking off. Results are not reproducible or directly comparable with local runs.
 

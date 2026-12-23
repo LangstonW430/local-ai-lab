@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import http.client
 import json
 import re
 import time
@@ -77,7 +78,7 @@ class Fetcher:
             try:
                 status, headers, body = self.transport(
                     url, {"User-Agent": USER_AGENT, "Accept": "application/json"})
-            except (OSError, ValueError):
+            except (OSError, ValueError, http.client.HTTPException):
                 status, headers, body = 0, {}, b""
             self._last[host] = self.clock()
             if status == 200:
@@ -153,7 +154,10 @@ def _one_line(value: Any) -> str:
 
 def parse_feed(source: str, company: str, payload: Any) -> list[dict[str, str]]:
     """Common shape: source, company, job_id, title, location, url, body."""
-    jobs = payload if source == "lever" else (payload or {}).get("jobs")
+    if source == "lever":
+        jobs = payload
+    else:
+        jobs = payload.get("jobs") if isinstance(payload, dict) else None
     if not isinstance(jobs, list):
         return []
     found = []
