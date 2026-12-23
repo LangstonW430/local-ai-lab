@@ -133,7 +133,12 @@ def test_check_split_shows_pass_rates_only(harnesses):
             assert leak not in text, leak
 
 
-def test_check_split_never_compares_partial_task_sets(harnesses):
+def test_check_split_never_compares_partial_task_sets(harnesses, monkeypatch):
+    # The runner refuses check subsets; force them to test the reports' own guard.
+    def any_subset(bench, split, task_ids):
+        return [t for t in bench.load_tasks(split) if not task_ids or t.id in task_ids]
+
+    monkeypatch.setattr("lab.runner.batch.select_tasks", any_subset)
     batch("c", [harnesses["base"]], passing(0), split="check")
     batch("d", [harnesses["new"]], passing(0), split="check", task_ids=[f"task-{i}" for i in range(11)])
     with pytest.raises(ReportError, match="exactly the same"):
