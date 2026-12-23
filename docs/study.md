@@ -70,6 +70,15 @@ answer or a non-integer page is `format_error`.
 Answers are compared after folding case, punctuation and leading articles (`+ # % < > =`,
 signs and decimals are kept).
 
+If an accepted answer holds an operator (`!= !x a/b n^2 ~0 x && y O(n) a-b C++ ->` and the
+like), nothing is folded away: only case, spacing, markdown or quotes around the whole
+answer, and leading words like "the answer is" are ignored. Anything else fails, and is
+flagged for review if the words match. An answer that adds `~`, `^` or `!x` to an accepted
+one is flagged, not passed. Units such as `100 km/h` in a number answer are unaffected.
+
+Output over 2,000,000 characters (100,000 once thinking is removed), more than 1,000 stray
+`{`, or a number too long to convert is `format_error`.
+
 | Type | Passes | Flagged for review (does not pass) | Fails outright |
 | --- | --- | --- | --- |
 | text | an accepted answer, alone or with words like "it is" | accepted answer plus other words or a negation; near miss (spelling, part of the answer, half its words) | unrelated answer; "A or B"; different numbers |

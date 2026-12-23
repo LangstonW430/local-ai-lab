@@ -55,6 +55,32 @@ def test_symbols_and_tolerance():
     assert g.grade(close, out("3.149")).passed and not g.grade(close, out("3.2")).passed
 
 
+@pytest.mark.parametrize("answer,given", [
+    ("!=", "=="), ("!=", "="), ("a/b", "a b"), ("a/b", "a*b"), ("a/b", "b/a"), ("n^2", "n 2"), ("n^2", "n*2"),
+    ("n^2", "n2"), ("~0", "0"), ("~0", "-0"), ("a-b", "a b"), ("x && y", "x || y"), ("!x", "x"), ("x", "!x"),
+    ("i++", "i"), ("O(n)", "O n"), ("a < b", "a > b"), ("->", "."),
+])
+@pytest.mark.parametrize("kind", ["text", "number"])
+def test_operators_are_not_stripped(kind, answer, given):
+    gold = {**TEXT, "answer": answer, "variants": [], "type": kind}
+    assert not g.grade(gold, out(given)).details["answer_correct"]
+
+
+@pytest.mark.parametrize("answer,given", [
+    ("!=", "!="), ("!=", "`!=`"), ("!=", "\u2260"), ("a/b", "A / B"), ("n^2", "n ^ 2"), ("n^2", "n\u00b2"),
+    ("n^2", "The answer is n^2."), ("~0", "~0"), ("a-b", "a - b"), ("O(n)", "**O(n)**"), ("C++", "it is C++"),
+])
+def test_symbolic_answers_still_pass(answer, given):
+    assert g.grade({**TEXT, "answer": answer, "variants": []}, out(given)).passed
+
+
+def test_a_ruling_on_one_operator_does_not_cover_another():
+    gold = {**TEXT, "answer": "!=", "variants": []}
+    first = g.grade(gold, out("=="))
+    rulings = {g.ruling_key(first.details["question_fp"], first.details["normalized_answer"]): True}
+    assert not g.grade(gold, out("=")).passed
+
+
 def test_citation_is_graded_separately():
     for output in (out("Amber Heron", page=4), out("Amber Heron", document="other.md")):
         result = g.grade(TEXT, output)

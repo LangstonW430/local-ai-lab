@@ -47,7 +47,12 @@ def detect_thinking(response: ChatResponse) -> bool:
 
 
 def strip_thinking(text: str) -> str:
-    text = re.sub(r"<think>[\s\S]*?</think>", "", text)
+    # Not a regex: "<think>" repeated without a closing tag would take quadratic time.
+    kept, position = [], 0
+    while (start := text.find("<think>", position)) >= 0 and (end := text.find("</think>", start + 7)) >= 0:
+        kept.append(text[position:start])
+        position = end + 8
+    text = "".join(kept) + text[position:]
     if "</think>" in text:
         text = text.split("</think>")[-1]
     return text.strip()
