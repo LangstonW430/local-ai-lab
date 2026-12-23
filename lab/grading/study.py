@@ -36,6 +36,21 @@ _NUMBER_WORDS = {
 _NUMBER = re.compile(r"(?<![\w.])[-+]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)")
 
 
+# "s^2" or "s\u207b\u00b9" after a unit: the exponent is part of the unit, not a second number.
+_UNIT_EXPONENT = re.compile(
+    r"(?<![A-Za-z])((?:[kcm\u00b5n]?(?:mol|min|sec|Hz|Pa|ft|in|yd|mi|hr|[msghKNJWVA]))|(?:met(?:er|re)|second|foot|feet)s?)"
+    r"(?:\s*(?:\^|\*\*)\s*[({]?\s*[-\u2212]?[1-4]\s*[)}]?|\u207b?[\u00b9\u00b2\u00b3\u2074])(?![\d.])"
+)
+
+
+def _without_unit_exponents(given: str) -> str:
+    """"9.8 m/s^2" -> "9.8 m/s". Only after a number, so a bare "s^2" is left alone."""
+    first = re.search(r"\d", given)
+    if not first:
+        return given
+    return given[:first.end()] + _UNIT_EXPONENT.sub(r"\1", given[first.end():])
+
+
 def normalize(text: str) -> str:
     """Case, spacing and punctuation folded away. Signs, decimals, + # % < > = stay."""
     text = unicodedata.normalize("NFKC", str(text)).casefold()
@@ -202,7 +217,7 @@ def _grade_yesno(given: str, candidates: list[str]) -> Verdict:
 
 
 def _grade_number(given: str, candidates: list[str], question: str, tolerance: float) -> Verdict:
-    words = normalize(given).split()
+    words = normalize(_without_unit_exponents(given)).split()
     text = " ".join(_NUMBER_WORDS.get(w, w) for w in words)
     values = set(numbers_in(text))
     gold = [numbers_in(c)[0] for c in candidates if numbers_in(c)]

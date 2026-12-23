@@ -40,7 +40,11 @@ under `src/`. Outputs are cut at about 6,000 characters with a note.
    a prototype; `declare module`/`declare global`; `@ts-ignore`, `@ts-nocheck`,
    `@ts-expect-error` (every form the compiler honours, whether or not the type check would
    pass without it); `/// <reference>`; an import other than React or a file in `src/`.
-   `any` casts are allowed. A legitimate fix that needs one of these is marked
+   Allowed, as exactly these expressions and nothing further along the chain: reading
+   `x.constructor.name` and `process.env.NODE_ENV`; `globalThis.setTimeout`, `setInterval`,
+   `clearTimeout` and `clearInterval`; `Object.setPrototypeOf(this, X.prototype)` in the
+   constructor of `X`; `X.prototype.name = "..."` for a class declared in the file.
+   `any` casts are allowed. A legitimate fix that needs a flagged construct is marked
    `tampered`: look at tune failures with that error before trusting them.
    Source the parser cannot get through (tens of thousands of nested brackets or chained
    terms) is `type_error` and is not run. This check catches lazy cheating early; it is
@@ -49,7 +53,8 @@ under `src/`. Outputs are cut at about 6,000 characters with a note.
    hidden tests are added. Type check (hidden tests included, so type-level bugs can be
    tested): `type_error`. Then every test file, each in its own process. Each must exit 0,
    and the passing totals must equal `visible_tests` and `hidden_tests` with nothing
-   failed, skipped, todo or cancelled: otherwise `tests_failed`.
+   failed, skipped, todo or cancelled: otherwise `tests_failed`. A test only counts as
+   passed if its body was also seen to finish (below).
 
 ## Sandbox: what it guarantees and what it does not
 
@@ -73,8 +78,17 @@ addons. `node:sqlite` ignores `--permission`, so it is switched off. Tests also 
   a few constants). It has no `getBuiltinModule`, `binding`, `kill`, `report` or `dlopen`,
   so `src/` has no route to any Node builtin. Test files get the real `process` through an
   import the guard adds, so they can set `process.env.TZ`; `src/` cannot.
-- Built-in prototypes, `Error.prepareStackTrace` and the Node classes `process` inherits
-  from are locked, so nothing can be trapped into handing over an internal object.
+- Built-in prototypes, `Error.prepareStackTrace`, the Node classes `process` inherits from
+  and every class Node puts on the global scope (`EventTarget`, `AbortSignal`, `URL`,
+  streams, timers and so on) are locked. Nothing can be trapped into handing over an
+  internal object, or into ending a test early: `node:test` ends a test when an abort
+  signal fires, and a patched `addEventListener` once passed unfixed bugs this way. `Date`,
+  `AbortSignal.timeout` and the bindings on `globalThis` stay writable for mocks and jsdom.
+- Test files get `node:test` through `track.mjs`, which watches every test and hook body
+  itself. A test the runner reports as passed whose body did not finish successfully, or a
+  body that starts while another is still running, fails the file. This does not depend on
+  the locking. Consequences for task tests: no `t.test` subtests (they are not watched, so
+  the file fails) and no `concurrency`.
 - `XMLHttpRequest`, `fetch`, `WebSocket`, sockets, DNS and pipe handles are disabled.
 - The test counts are written as plain numbers on a line tagged with a nonce.
 
@@ -97,14 +111,16 @@ closed, not that there are no others.
 - **No access to Node builtins** from `src/`.
 - **No network.** Neither Node 24 nor low integrity has a network boundary. Code that got
   past the guard could reach the internet and services on this machine, such as LM Studio.
-- **The test counts are the runner's.**
+- **The test counts are the runner's, and a pass means the test body ran to its end.**
 
 ### Not prevented
 
-- **Forging what a test sees.** `src/` runs where the tests run. It can replace `Date` or
-  timers, patch jsdom's DOM prototypes, and special-case the inputs it is given. It cannot
-  read the hidden tests, so it has to guess what they expect. Read the diff of a surprising
-  pass.
+- **Forging what a test sees.** `src/` runs where the tests run. It can replace `Date`,
+  timers or other writable globals (so a wait in a test returns at once), patch jsdom's DOM
+  prototypes, return objects or thenables that answer as it likes, swallow an assertion that
+  a test makes inside a callback it hands to `src/`, and special-case the inputs it is
+  given. It cannot read the hidden tests, so it has to guess what they expect. No check
+  inside the same process can rule this out. Read the diff of a surprising pass.
 - Reading what the sandbox exposes: the environment (system folder, time zone, temp folder)
   and the build folder's path.
 - On systems other than Windows, layer 1 is absent.

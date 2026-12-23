@@ -74,7 +74,9 @@ If an accepted answer holds an operator (`!= !x a/b n^2 ~0 x && y O(n) a-b C++ -
 like), nothing is folded away: only case, spacing, markdown or quotes around the whole
 answer, and leading words like "the answer is" are ignored. Anything else fails, and is
 flagged for review if the words match. An answer that adds `~`, `^` or `!x` to an accepted
-one is flagged, not passed. Units such as `100 km/h` in a number answer are unaffected.
+one is flagged, not passed. Units such as `100 km/h` in a number answer are unaffected, and a
+unit's exponent (`m/s^2`) is not counted as a second number: such an answer passes or is
+flagged by the same rules as any other unit.
 
 Output over 2,000,000 characters (100,000 once thinking is removed), more than 1,000 stray
 `{`, or a number too long to convert is `format_error`.

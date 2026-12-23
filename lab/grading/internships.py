@@ -55,6 +55,14 @@ _MONTHS = {
 }
 
 
+_WEEKDAY = re.compile(r"^(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)\b\.?,? *")
+# A time of day after the date: it needs a colon, am/pm, "noon" or "midnight".
+_TIME = re.compile(
+    r",? *(?:at |@ *|by |- )?(?:\d{1,2}:\d{2}(?::\d{2})?(?: *[ap]\.?m\.?)?|\d{1,2} *[ap]\.?m\.?|noon|midnight)"
+    r"(?: *\(?(?:[ecmp][sd]?t|utc|gmt|(?:eastern|central|mountain|pacific)(?: standard| daylight)?(?: time)?)\)?)?$"
+)
+
+
 def _make_date(year: int | None, month: int, day: int) -> str | None:
     if year is None:  # the rubric's rule: September 2026 to August 2027
         year = 2026 if month >= 9 else 2027
@@ -70,13 +78,16 @@ def normalize_deadline(value: Any) -> str | None:
         return NOT_STATED
     if not isinstance(value, str):
         return None
-    text = " ".join(value.strip().lower().split()).rstrip(".")
+    text = re.sub(r"\*\*|__|`", "", value.lower())  # markdown emphasis
+    text = " ".join(text.split()).strip(" *_\"'").rstrip(".")
     if text in _NO_DATE:
         return NOT_STATED
+    text = _WEEKDAY.sub("", text)
     if m := re.fullmatch(r"(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[t ]\d{2}:\d{2}.*)?", text):
         return _make_date(int(m[1]), int(m[2]), int(m[3]))
     if m := re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", text):  # US order
         return _make_date(int(m[3]), int(m[1]), int(m[2]))
+    text = _TIME.sub("", text)
     text = re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", text).replace(",", " ").replace(".", " ")
     text = " ".join(text.split())
     if m := re.fullmatch(r"([a-z]+) (\d{1,2})(?: (\d{4}))?", text):

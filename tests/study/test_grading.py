@@ -115,3 +115,15 @@ def test_owner_ruling_overrides():
     assert second.passed and not second.review_flag
     assert g.apply_ruling(first.details, {key: True}) == (True, 1.0)
     assert g.apply_ruling(first.details, {}) is None
+
+
+@pytest.mark.parametrize("given", ["9.8 m/s^2", "9.8 m s^-2", "9.8 m/s^{2}", "9.8 m/s\u00b2"])
+def test_a_unit_exponent_is_not_a_second_number(given):
+    gold = {"type": "number", "answer": "9.8", "question": "How fast does it speed up?"}
+    assert g.grade_answer(gold, given)[:2] == (False, True)
+
+
+@pytest.mark.parametrize("given", ["9.8^2", "s^2", "3 m/s^2"])
+def test_other_exponents_do_not_make_a_number_answer_right(given):
+    gold = {"type": "number", "answer": "9.8", "question": "How fast does it speed up?"}
+    assert not g.grade_answer(gold, given)[0]

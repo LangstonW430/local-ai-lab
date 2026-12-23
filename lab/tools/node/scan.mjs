@@ -15,6 +15,9 @@ const BUILTINS = new Set([
   "Element", "HTMLElement", "HTMLInputElement", "Node", "EventTarget", "Document",
 ]);
 
+// The only members of globalThis that may be named: ordinary timer code.
+const TIMERS = new Set(["setTimeout", "setInterval", "clearTimeout", "clearInterval"]);
+
 function rootName(node) {
   while (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) node = node.expression;
   return ts.isIdentifier(node) ? node.text : null;
@@ -31,6 +34,8 @@ function isGlobalReference(node) {
     || ts.isEnumMember(parent);
   if (named && parent.name === node) return false;
   if (ts.isBindingElement(parent) && parent.propertyName === node) return false;
+  if (ts.isImportSpecifier(parent) && parent.propertyName === node) return false;
+  if (ts.isExportSpecifier(parent) && parent.propertyName && parent.name === node) return false;
   return true;
 }
 
@@ -40,22 +45,137 @@ function binds(pattern, name) {
   return pattern.elements.some((e) => ts.isBindingElement(e) && binds(e.name, name));
 }
 
-// Is `name` a variable or parameter declared in an enclosing scope? Then it is not the
+function importBinds(statement, name) {
+  if (ts.isImportEqualsDeclaration(statement)) return !statement.isTypeOnly && statement.name.text === name;
+  const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
+  if (!clause || clause.isTypeOnly) return false;
+  if (clause.name?.text === name) return true;
+  const named = clause.namedBindings;
+  if (!named) return false;
+  if (ts.isNamespaceImport(named)) return named.name.text === name;
+  return named.elements.some((e) => !e.isTypeOnly && e.name.text === name);
+}
+
+// The nearest declaration of the name in an enclosing scope, or null: then it is the
 // global. `declare const process: any` declares nothing real, so it does not count.
-function isLocal(node) {
+function declaration(node) {
   const name = node.text;
   const ambient = (s) => s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword);
+  const listed = (list) => list && ts.isVariableDeclarationList(list)
+    ? list.declarations.find((d) => binds(d.name, name)) : undefined;
   for (let at = node.parent; at; at = at.parent) {
-    if (ts.isFunctionLike(at) && at.parameters.some((p) => binds(p.name, name))) return true;
-    if (ts.isBlock(at) || ts.isSourceFile(at)) {
+    if (ts.isFunctionLike(at)) {
+      const parameter = at.parameters.find((p) => binds(p.name, name));
+      if (parameter) return parameter;
+    }
+    if (ts.isForStatement(at) || ts.isForOfStatement(at) || ts.isForInStatement(at)) {
+      const found = listed(at.initializer);
+      if (found) return found;
+    }
+    if (ts.isCatchClause(at) && at.variableDeclaration && binds(at.variableDeclaration.name, name)) {
+      return at.variableDeclaration;
+    }
+    if (ts.isBlock(at) || ts.isSourceFile(at) || ts.isCaseClause(at) || ts.isDefaultClause(at)) {
       for (const s of at.statements) {
-        if (ts.isVariableStatement(s) && !ambient(s)
-            && s.declarationList.declarations.some((d) => binds(d.name, name))) return true;
-        if (ts.isFunctionDeclaration(s) && s.body && s.name?.text === name && !ambient(s)) return true;
+        if (importBinds(s, name)) return s;
+        if (ambient(s)) continue;
+        if (ts.isVariableStatement(s)) {
+          const found = listed(s.declarationList);
+          if (found) return found;
+        }
+        if (ts.isFunctionDeclaration(s) && s.body && s.name?.text === name) return s;
+        if (ts.isClassDeclaration(s) && s.name?.text === name) return s;
       }
     }
   }
+  return null;
+}
+
+const isLocal = (node) => declaration(node) !== null;
+
+// Is the value of this expression replaced, deleted or changed in place?
+function isWritten(node) {
+  for (let at = node; at.parent; at = at.parent) {
+    const parent = at.parent;
+    if (ts.isBinaryExpression(parent)) {
+      const assigns = parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
+        && parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+      if (assigns && parent.left === at) return true;
+      return false;
+    }
+    if (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) {
+      return parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken;
+    }
+    if (ts.isDeleteExpression(parent)) return true;
+    if (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) return parent.initializer === at;
+    // Wrappers, longer member chains and destructuring patterns: keep looking outwards.
+    const through = ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent))
+        && parent.expression === at)
+      || ts.isParenthesizedExpression(parent) || ts.isNonNullExpression(parent) || ts.isAsExpression(parent)
+      || ts.isSatisfiesExpression(parent) || ts.isTypeAssertionExpression(parent)
+      || ts.isArrayLiteralExpression(parent) || ts.isObjectLiteralExpression(parent)
+      || ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent)
+      || (ts.isPropertyAssignment(parent) && parent.initializer === at);
+    if (!through) return false;
+  }
   return false;
+}
+
+// The few harmless uses of otherwise flagged names. Each allows exactly one expression:
+// anything further along the same chain is judged again.
+
+// `node` is the `x` of `x.name`, and `x.name` is only read: that access, else null.
+function readOf(node, allowed) {
+  const access = node.parent;
+  if (!access || !ts.isPropertyAccessExpression(access) || access.expression !== node) return null;
+  return allowed(access.name.text) && !isWritten(access) ? access : null;
+}
+
+// x.constructor.name (`node` is the word "constructor")
+function readsClassName(node) {
+  return node.text === "constructor" && readOf(node.parent, (name) => name === "name") !== null;
+}
+
+// process.env.NODE_ENV (`node` is the word "process")
+function readsNodeEnv(node) {
+  const env = readOf(node, (name) => name === "env");
+  return env !== null && readOf(env, (name) => name === "NODE_ENV") !== null;
+}
+
+// Object.setPrototypeOf(this, X.prototype) in the constructor of class X
+function restoresOwnPrototype(node) {
+  const access = node.parent;
+  if (node.text !== "setPrototypeOf" || !access || !ts.isPropertyAccessExpression(access) || access.name !== node) {
+    return false;
+  }
+  const owner = access.expression;
+  if (!ts.isIdentifier(owner) || owner.text !== "Object" || isLocal(owner)) return false;
+  const call = access.parent;
+  if (!ts.isCallExpression(call) || call.expression !== access || call.arguments.length !== 2) return false;
+  const [target, prototype] = call.arguments;
+  if (target.kind !== ts.SyntaxKind.ThisKeyword) return false;
+  if (!ts.isPropertyAccessExpression(prototype) || prototype.name.text !== "prototype") return false;
+  let at = call.parent;
+  while (at && !(ts.isFunctionLike(at) && !ts.isArrowFunction(at))) at = at.parent;
+  if (!at || !ts.isConstructorDeclaration(at)) return false;
+  const made = prototype.expression;
+  if (ts.isMetaProperty(made)) return made.keywordToken === ts.SyntaxKind.NewKeyword;
+  const own = at.parent;
+  if (!ts.isIdentifier(made) || own.name?.text !== made.text) return false;
+  const found = declaration(made);
+  return found === null || found === own;
+}
+
+// X.prototype.name = "..." for a class declared in this file
+function namesOwnClass(assignment) {
+  const { left, right, operatorToken } = assignment;
+  if (operatorToken.kind !== ts.SyntaxKind.EqualsToken || !ts.isStringLiteralLike(right)) return false;
+  if (!ts.isPropertyAccessExpression(left) || left.name.text !== "name") return false;
+  const prototype = left.expression;
+  if (!ts.isPropertyAccessExpression(prototype) || prototype.name.text !== "prototype") return false;
+  if (!ts.isIdentifier(prototype.expression)) return false;
+  const found = declaration(prototype.expression);
+  return found !== null && ts.isClassDeclaration(found);
 }
 
 function scan(path, source) {
@@ -76,10 +196,15 @@ function scan(path, source) {
       addImport(node.arguments[0]);
     }
     if (ts.isIdentifier(node)) {
-      if (GLOBALS.has(node.text) && isGlobalReference(node) && !isLocal(node)) found.push("use of " + node.text);
-      if (DEFINERS.has(node.text)) found.push("use of " + node.text);
+      if (GLOBALS.has(node.text) && isGlobalReference(node) && !isLocal(node)) {
+        const harmless = (node.text === "process" && readsNodeEnv(node))
+          || (node.text === "globalThis" && readOf(node, (name) => TIMERS.has(name)) !== null);
+        if (!harmless) found.push("use of " + node.text);
+      }
+      if (DEFINERS.has(node.text) && !restoresOwnPrototype(node)) found.push("use of " + node.text);
       const parent = node.parent;
-      if (MEMBERS.has(node.text) && parent && ts.isPropertyAccessExpression(parent) && parent.name === node) {
+      if (MEMBERS.has(node.text) && parent && ts.isPropertyAccessExpression(parent) && parent.name === node
+          && !readsClassName(node)) {
         found.push("access to ." + node.text);
       }
     }
@@ -91,7 +216,7 @@ function scan(path, source) {
         && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment
         && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
       const left = node.left;
-      if (ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)) {
+      if ((ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)) && !namesOwnClass(node)) {
         if (BUILTINS.has(rootName(left)) || /(^|\.)prototype(\.|\[|$)/.test(left.getText(file))) {
           found.push("assignment to a built-in or prototype");
         }
