@@ -46,6 +46,9 @@ function binds(pattern, name) {
 }
 
 function importBinds(statement, name) {
+  // A type-only import written without `type` is erased, leaving the real global behind,
+  // so an import never makes these names local. `module` does not exist in ES modules.
+  if (name !== "module" && GLOBALS.has(name)) return false;
   if (ts.isImportEqualsDeclaration(statement)) return !statement.isTypeOnly && statement.name.text === name;
   const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
   if (!clause || clause.isTypeOnly) return false;

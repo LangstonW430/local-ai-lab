@@ -135,3 +135,7 @@ other built-ins (`JSON`, `Array.prototype` and so on are read-only).
 `estimate_prompt_tokens` = 2,000 (prompt, tool schemas) + report + all project files read
 twice over + six full tool outputs, at 3 characters per token. It is generous for a normal
 loop but not a hard bound: history is only limited by the harness.
+
+**jsdom is not locked.** `src/` can patch DOM methods so that an "element is gone" assertion
+passes while the element is still there. No public task could be passed this way, because each
+also checks values. When writing tasks, pair every absence assertion with a positive one.

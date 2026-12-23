@@ -10,8 +10,9 @@ import * as runner from "node:test";
 const apply = Reflect.apply;
 const { defineProperty } = Object;
 
-let open = 0; // bodies that started and have not completed successfully
+let open = 0; // bodies that started and have not finished, by returning or throwing
 let completed = 0; // test bodies that completed successfully
+let threw = false; // some test or hook body failed
 let overlapped = false; // a body started while another was still running
 
 function watch(body, isTest) {
@@ -20,27 +21,39 @@ function watch(body, isTest) {
     if (open > 0) overlapped = true; // bodies run one at a time unless something is wrong
     open++;
     let settled = false;
-    return () => {
+    // Every finished body is closed; only a successful one is counted.
+    return (passed) => {
       if (settled) return;
       settled = true;
       open--;
-      if (isTest) completed++;
+      if (!passed) threw = true;
+      else if (isTest) completed++;
     };
   };
   // node:test tells the two styles apart by the number of parameters, so keep it.
   const watched = body.length >= 2
     ? function (context, done) {
       const settle = start();
-      return apply(body, this, [context, (error) => {
-        if (!error) settle();
-        done(error);
-      }]);
+      try {
+        return apply(body, this, [context, (error) => {
+          settle(!error);
+          done(error);
+        }]);
+      } catch (error) {
+        settle(false);
+        throw error;
+      }
     }
     : async function (context) {
       const settle = start();
-      const value = await apply(body, this, [context]);
-      settle();
-      return value;
+      let passed = false;
+      try {
+        const value = await apply(body, this, [context]);
+        passed = true;
+        return value;
+      } finally {
+        settle(passed);
+      }
     };
   defineProperty(watched, "name", { value: body.name, configurable: true });
   return watched;
@@ -64,7 +77,9 @@ Object.assign(test, { test, it, describe, suite, mock, before, after, beforeEach
 // Lower node:test's totals to what was seen to happen. True if anything had to change.
 export function audit(counts) {
   const early = counts.passed - completed;
-  const abnormal = early > 0 || overlapped || (open > 0 && counts.failed === 0);
+  // A thrown body or an unfinished one must show up as a failure; node:test does not
+  // count every one, such as a failing `after` hook.
+  const abnormal = early > 0 || overlapped || ((open > 0 || threw) && counts.failed === 0);
   if (!abnormal) return false;
   if (early > 0) counts.passed = completed;
   counts.failed += early > 0 ? early : 1;
