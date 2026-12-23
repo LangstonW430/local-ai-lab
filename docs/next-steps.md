@@ -2,42 +2,39 @@
 
 Run everything from the repository root in PowerShell.
 
-**About the times.** No real model run has happened yet. Model times below are rough
-estimates from about 100 tokens/s reading and 20 tokens/s writing, with thinking off. Your
-first runs give real numbers; use those.
+**About the times.** The first calibration ran on 2026-12-22 with Qwen3.6-35B-A3B on the
+CPU engine at 32,768 context: about 80 tokens/s reading and 20 tokens/s writing. Times
+below for benchmarks A and B are estimates from those speeds.
 
 ## 0. The repository
 
 Everything is on `main`, which is pushed to GitHub. Work on a branch and merge when the
 tests pass. A new clone needs `git config core.hooksPath .githooks` to get the checks.
 
-## 1. Load the model and do the first real runs (about 10-20 min)
+## 1. Load the model
 
 ```powershell
-lms runtime ls                                      # Vulkan was selected on 2026-12-22
-lms runtime select llama.cpp-win-x86_64-avx2@2.89.0 # CPU engine, if that is what you want
+lms runtime select llama.cpp-win-x86_64-avx2@2.89.0 # CPU engine; the calibration used it
 lms load qwen3.6-35b-a3b --gpu off -c 32768
 lms server start
 uv run python -m lab preflight
 ```
 
 Keep that runtime for every run you intend to compare: results record it and are not
-comparable across engines.
+comparable across engines. The model takes about 22 GB and leaves a 32 GB machine very
+short of memory, so close what you can and unload it (`lms unload --all`) afterwards.
 
-```powershell
-# Benchmark B's made-up sample, 5 runs: about 3 min
-uv run python -m lab run --bench study --split tune --harness plain --batch first-study
+Calibration, on the 10 bug-fixing tune tasks, one run each:
 
-# One bug-fixing task with the tool agent: about 5-15 min (limit 30 min)
-uv run python -m lab run --bench bugfix --split tune --task t01 --harness agent --batch first-bugfix
+| Harness | Passed | Mean time per task |
+| --- | --- | --- |
+| plain | 6 of 10 | 28 s |
+| careful | 7 of 10 | 112 s |
+| agent | 9 of 10 | 93 s |
 
-uv run python -m lab report --batch first-study
-uv run python -m lab report --batch first-bugfix
-```
-
-Then open the transcript for `t01` under `data\transcripts\tune\first-bugfix\` and check
-that tool calls parsed and that "thinking" is reported as you expect. Neither has been
-tried against the real model.
+The tasks are neither too easy nor too hard for plain, but the agent leaves room for only
+one more task, so a gain over it cannot be detected here. Careful failed twice by using up
+its 4,096-token reply before writing a file (`max_tokens` in `harness.toml`).
 
 ## 2. Back up the locked tasks (1 min)
 
@@ -93,19 +90,19 @@ noise runs. [comparing.md](comparing.md) says how verdicts are decided and how l
 each number of tasks can detect.
 
 ```powershell
-# 60 postings x 2 harnesses: about 1 h 15 min
+# 60 postings x 2 harnesses: about 1 h
 uv run python -m lab run --bench internships --split tune --harness plain --harness careful --seed 1 --batch int-base-1
 
-# 24 questions x 2 harnesses: about 20 min
+# 24 questions x 2 harnesses: about 15 min
 uv run python -m lab run --bench study --split tune --harness plain --harness careful --seed 1 --batch study-base-1
 
-# Bug fixing is the slow one. Run overnight; the same command resumes it.
-uv run python -m lab run --bench bugfix --split tune --harness careful --harness agent --harness pi --seed 1 --max-hours 8 --batch bug-base-1
+# Bug fixing: about 1 h. The same command resumes it.
+uv run python -m lab run --bench bugfix --split tune --harness careful --harness agent --harness pi --seed 1 --batch bug-base-1
 
 uv run python -m lab compare int-base-1:plain int-base-1:careful
 ```
 
-The bug-fixing batch is 30 runs; expect roughly 4-6 h. `compare` refuses a batch that is
+The bug-fixing batch is 30 runs. `compare` refuses a batch that is
 not finished.
 
 ## 7. Design your harness
