@@ -11,5 +11,5 @@ url = "http://localhost:1234"
 url = "http://localhost:8080"
 
 [anthropic]
-# Off by default. Also needs ANTHROPIC_API_KEY, --use-anthropic and --max-cost-usd.
-enabled = false
+# The paid API is used only with all of: --use-anthropic, ANTHROPIC_API_KEY, --max-cost-usd.
+# No setting here switches it on. model = "claude-haiku-5-5"

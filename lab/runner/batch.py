@@ -36,7 +36,7 @@ from lab.storage import Store
 
 MAX_CONSECUTIVE_INFRA = 3
 HANG_GRACE_S = 30.0
-_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$")
+_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?\Z")
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(10)), *(f"lpt{i}" for i in range(10))}
 # Recorded when a batch starts; resuming with a different value is refused.
 _FIXED = ("client", "seed", "model_id", "model_file_hash", "context_length", "engine", "engine_version")

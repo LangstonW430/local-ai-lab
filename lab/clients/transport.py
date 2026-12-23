@@ -12,10 +12,11 @@ from __future__ import annotations
 import http.client
 import json
 import socket
+import sys
 import threading
 import time
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 from urllib.parse import urlsplit
 
 from lab.core.types import ClientError, ClientTimeout
@@ -23,6 +24,7 @@ from lab.core.types import ClientError, ClientTimeout
 MAX_LINE = 4 * 1024 * 1024
 MAX_BODY = 32 * 1024 * 1024
 CONNECT_TIMEOUT_S = 10.0
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
 class Exchange:
@@ -77,7 +79,9 @@ def exchange(
     timeout_s: float,
     body: bytes | None = None,
     headers: dict[str, str] | None = None,
+    on_send: Callable[[], None] | None = None,
 ) -> Iterator[Exchange]:
+    """on_send is called just before the request is written: from then on the server may act on it."""
     if timeout_s <= 0:
         raise ClientTimeout("no time left for a model call")
     parts = urlsplit(url)
@@ -111,6 +115,8 @@ def exchange(
         if parts.query:
             path += "?" + parts.query
         ex.started = time.monotonic()
+        if on_send is not None:
+            on_send()
         try:
             conn.request(method, path, body=body, headers={**(headers or {}), "Connection": "close"})
             ex.response = conn.getresponse()
@@ -126,6 +132,13 @@ def exchange(
         if ex.response is not None:
             ex.response.close()
         conn.close()
+
+
+def warn_if_unencrypted(url: str) -> None:
+    """Prompts and replies cross the network in the clear over http to another machine."""
+    parts = urlsplit(url)
+    if parts.scheme == "http" and parts.hostname not in LOCAL_HOSTS:
+        print(f"warning: {parts.hostname} is not this machine and http is not encrypted", file=sys.stderr)
 
 
 def get_json(url: str, timeout_s: float = 10.0) -> tuple[int, Any]:

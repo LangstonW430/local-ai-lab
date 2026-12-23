@@ -1,6 +1,13 @@
 #!/bin/sh
 root="$(git rev-parse --show-toplevel)"
-if [ -x "$root/.venv/Scripts/python.exe" ]; then
-    exec "$root/.venv/Scripts/python.exe" "$root/scripts/attribution.py" pre-push "$@"
-fi
-exec uv run --no-project --python 3.12 python "$root/scripts/attribution.py" pre-push "$@"
+run() {
+    if [ -x "$root/.venv/Scripts/python.exe" ]; then
+        "$root/.venv/Scripts/python.exe" "$@"
+    else
+        uv run --no-project --python 3.12 python "$@"
+    fi
+}
+# Both checks read git's list of pushed refs from stdin.
+refs="$(cat)"
+printf '%s\n' "$refs" | run "$root/scripts/attribution.py" pre-push "$@" || exit 1
+printf '%s\n' "$refs" | run "$root/scripts/precommit.py" pre-push "$@"

@@ -1,12 +1,20 @@
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 spec = importlib.util.spec_from_file_location("precommit", Path(__file__).parents[1] / "scripts" / "precommit.py")
 precommit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(precommit)
 
 CODE = "".join(f"export const invented_value_number_{i} = computeInventedThing({i});\n" for i in range(20))
 PROSE = "When I press the invented button the invented total is wrong for me.\n"
+
+
+@pytest.fixture(autouse=True)
+def no_real_checkout(tmp_path, monkeypatch):
+    """Never compare against the real private folders from a test."""
+    monkeypatch.setattr(precommit, "ROOT", tmp_path)
 
 
 def private(isolated_lab):
@@ -29,6 +37,6 @@ def test_a_few_shared_code_lines_are_allowed(isolated_lab):
 
 
 def test_private_paths_and_keys_are_blocked():
-    assert precommit.check("data/x.json", b"{}", [])
-    assert precommit.check(".env", b"", [])
-    assert precommit.check("a.txt", b"sk-ant-" + b"a" * 30, [])
+    assert precommit.check("data/x.json", b"{}", precommit.Prints())
+    assert precommit.check(".env", b"", precommit.Prints())
+    assert precommit.check("a.txt", b"sk-ant-" + b"a" * 30, precommit.Prints())

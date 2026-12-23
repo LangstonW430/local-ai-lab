@@ -7,10 +7,16 @@ Reference (read 2026-12-22), GET /health, GET /props, /v1/chat/completions:
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from lab.clients.openai_compat import request_body, stream_chat
-from lab.clients.transport import get_json
+from lab.clients.transport import LOCAL_HOSTS, get_json, warn_if_unencrypted
 from lab.core.types import ChatRequest, ChatResponse, ClientError, ServerInfo
+
+
+def _network_path(path: str) -> bool:
+    """A UNC or device path. Merely opening one can send Windows credentials to its host."""
+    return path.replace("\\", "/").startswith(("//", "/??/"))
 
 
 class LlamaCppClient:
@@ -18,6 +24,8 @@ class LlamaCppClient:
 
     def __init__(self, url: str = "http://localhost:8080"):
         self.url = url.rstrip("/")
+        warn_if_unencrypted(self.url)
+        self._local = urlsplit(self.url).hostname in LOCAL_HOSTS
         self._model_id: str | None = None
 
     def server_info(self) -> ServerInfo:
@@ -33,6 +41,8 @@ class LlamaCppClient:
         if status != 200 or not isinstance(props, dict):
             return ServerInfo(self.name, True, detail=f"GET /props returned HTTP {status}")
         path = props.get("model_path") if isinstance(props.get("model_path"), str) else None
+        # The server names the file we hash, so only a local server's local paths are opened.
+        openable = bool(path) and self._local and not _network_path(path)
         model_id = None
         try:
             model_id = str(listing["data"][0]["id"])
@@ -51,8 +61,7 @@ class LlamaCppClient:
             context_length=context if isinstance(context, int) else None,
             engine="llama.cpp",
             engine_version=build if isinstance(build, str) else None,
-            # Only meaningful when the server runs on this machine.
-            model_path=str(Path(path).resolve()) if path and Path(path).is_file() else None,
+            model_path=str(Path(path).resolve()) if openable and Path(path).is_file() else None,
             detail="" if model_id else "server did not report a model",
         )
 

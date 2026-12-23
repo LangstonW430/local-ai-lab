@@ -3,8 +3,11 @@
 .env.*
 !.env.example
 lab.toml
+lab.toml.*
 *.pem
 *.key
+*.pfx
+*.p12
 .claude/settings.local.json
 .claude/worktrees/
 
@@ -16,8 +19,16 @@ transcripts/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
+*.db.bak
 *.sqlite
+*.sqlite3
+*.jsonl
+*.log
 *.pdf
+*.docx
+*.pptx
+*.zip
 *.gguf
 
 # Python

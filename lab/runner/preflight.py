@@ -56,10 +56,12 @@ def check_fit(report: Report, bench: Bench, tasks: list[Task], configs: list[Har
 
 
 def describe(report: Report, split: str) -> str:
+    from lab.runner.batch import printable  # batch imports this module
+
     info = report.info
-    lines = [f"client {info.client}: model {info.model_id}, loaded context {info.context_length}, "
-             f"engine {info.engine or 'unknown'} {info.engine_version or ''}".rstrip()]
-    lines += [f"  PROBLEM: {p}" for p in report.problems]
+    lines = [f"client {info.client}: model {printable(info.model_id)}, loaded context {info.context_length}, "
+             f"engine {printable(info.engine or 'unknown')} {printable(info.engine_version or '')}".rstrip()]
+    lines += [f"  PROBLEM: {printable(p, 600)}" for p in report.problems]
     if report.misfits:
         lines.append(f"  PROBLEM: {len(report.misfits)} task/harness pairs do not fit the loaded context")
         if split != "check":
