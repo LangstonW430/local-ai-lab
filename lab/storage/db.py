@@ -228,10 +228,10 @@ class Store:
             "COALESCE(SUM(r.status = 'running'), 0) AS running, "
             "COALESCE(SUM(r.status = 'infra_error'), 0) AS infra_error "
             "FROM batches b LEFT JOIN runs r ON r.batch_id = b.id "
-            "WHERE (?1 IS NULL OR b.bench = ?1) AND (?2 IS NULL OR b.split = ?2) "
+            "WHERE (:bench IS NULL OR b.bench = :bench) AND (:split IS NULL OR b.split = :split) "
             "GROUP BY b.id ORDER BY b.created_at, b.id"
         )
-        return [dict(row) for row in self._db.execute(sql, (bench, split))]
+        return [dict(row) for row in self._db.execute(sql, {"bench": bench, "split": split})]
 
     # -- model hashes
     def model_hash(self, path: str | Path, on_hash: Callable[[Path], None] | None = None) -> str:

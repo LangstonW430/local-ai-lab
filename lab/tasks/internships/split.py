@@ -1,4 +1,4 @@
-"""The frozen 40 tune / 20 check / 40 locked split.
+"""The frozen 60 tune / 20 check / 70 locked split.
 
 Public part:  data/internships/splits.json  (tune and check ids)
 Locked part:  locked/internships/           (ids, labels and posting texts)
@@ -7,6 +7,7 @@ Locked part:  locked/internships/           (ids, labels and posting texts)
 from __future__ import annotations
 
 import hashlib
+import math
 import shutil
 from pathlib import Path
 from typing import Any
@@ -15,10 +16,27 @@ from lab.core.access import require_access
 from lab.tasks.internships import store
 
 SEED = 20261222
-SIZES = {"tune": 40, "check": 20, "locked": 40}
+SIZES = {"tune": 60, "check": 20, "locked": 70}
 TOTAL = sum(SIZES.values())
-# Every block of five consecutive items holds 2 tune, 2 locked and 1 check.
-PATTERN = ("tune", "locked", "check", "tune", "locked")
+
+
+def _pattern(sizes: dict[str, int]) -> tuple[str, ...]:
+    """The shortest repeating block in these proportions, each part spread evenly through
+    it, so that any run of similar labels is shared out between the splits."""
+    step = math.gcd(*sizes.values())
+    counts = {name: size // step for name, size in sizes.items()}
+    length = sum(counts.values())
+    given = dict.fromkeys(counts, 0)
+    block = []
+    for position in range(1, length + 1):
+        # The part furthest behind its fair share goes next.
+        name = max(counts, key=lambda n: counts[n] * position / length - given[n])
+        given[name] += 1
+        block.append(name)
+    return tuple(block)
+
+
+PATTERN = _pattern(SIZES)
 
 
 def split_file() -> Path:
@@ -37,7 +55,7 @@ def assign(labels: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
         labels,
         key=lambda p: (rubric_order(labels[p]["fit"]), labels[p]["eligible"], _rank(p)),
     )
-    # Systematic sampling over the sorted list keeps each stratum's share of the 100.
+    # Systematic sampling over the sorted list keeps each stratum's share of TOTAL.
     chosen = [ordered[i * len(ordered) // TOTAL] for i in range(TOTAL)]
     result: dict[str, list[str]] = {name: [] for name in SIZES}
     for index, pid in enumerate(chosen):
@@ -150,7 +168,7 @@ def load_split(name: str) -> tuple[list[str], dict[str, dict[str, Any]], Path]:
     public = store.read_json(split_file(), None)
     if public is None or not public.get("complete"):
         raise FileNotFoundError(
-            "benchmark A has no split yet: label at least 100 postings, then run "
+            f"benchmark A has no split yet: label at least {TOTAL} postings, then run "
             "`python -m lab internships split`"
         )
     if name == "locked":

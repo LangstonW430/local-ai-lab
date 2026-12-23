@@ -7,7 +7,7 @@ from lab.clients.fake import FakeClient
 from lab.core.types import ChatResponse, ClientError
 from lab.reports.compare import compare, verdict
 from lab.reports.data import ReportError
-from test_reports import TASKS, batch, harnesses, passing, report, versus  # noqa: F401
+from test_reports import TASKS, batch, harnesses, passing, report, sampled, versus  # noqa: F401
 
 
 def flaky(failing):
@@ -32,10 +32,10 @@ def test_no_verdict_with_missing_runs_unless_forced(harnesses):
     assert "INCOMPLETE" in report("b")
 
 
-def test_an_incomplete_pair_is_not_a_noise_measurement(harnesses):
-    batch("a", [harnesses["base"]], passing(0), seed=1)
-    batch("aa", [harnesses["base"]], flaky({3}), seed=2)
-    batch("b", [harnesses["new"]], passing(0))
+def test_an_incomplete_pair_is_not_a_noise_measurement(sampled):
+    batch("a", [sampled["base"]], passing(0), seed=1)
+    batch("aa", [sampled["base"]], flaky({3}), seed=2)
+    batch("b", [sampled["new"]], passing(0))
     assert "NOISE UNMEASURED" in versus("a", "b")
 
 
@@ -60,15 +60,35 @@ def test_no_gain_on_few_tasks():
     assert verdict(-0.75, (-1.0, -0.5), noise, 8, 0, 6).startswith("LOSS")
 
 
-def test_same_seed_with_identical_results_is_not_a_noise_measurement(harnesses):
-    batch("a", [harnesses["base"]], passing(0))
-    batch("aa", [harnesses["base"]], passing(0))
-    batch("b", [harnesses["new"]], passing(*range(10)))
+def test_sampled_replay_with_the_same_seed_is_not_a_noise_measurement(sampled):
+    batch("a", [sampled["base"]], passing(0))
+    batch("aa", [sampled["base"]], passing(0))
+    batch("b", [sampled["new"]], passing(*range(10)))
     text = versus("a", "b")
     assert "NOISE UNMEASURED" in text and "same seed" in text
     assert "same seed" in versus("a", "b", noise_specs=["a", "aa"])
-    batch("other", [harnesses["base"]], passing(0), seed=9)
+    batch("other", [sampled["base"]], passing(0), seed=9)
     assert "A/A gap 0.0" in versus("a", "b")
+
+
+@pytest.mark.parametrize("seed", [0, 9])
+def test_identical_pair_at_temperature_zero_is_deterministic(harnesses, seed):
+    batch("a", [harnesses["base"]], passing(0))
+    batch("aa", [harnesses["base"]], passing(0), seed=seed)
+    batch("b", [harnesses["new"]], passing(*range(10)))
+    for text in (versus("a", "b"), versus("a", "b", noise_specs=["a", "aa"])):
+        assert "noise: deterministic, noise not measured" in text and "A/A gap 0.0" not in text
+        assert "verdict: GAIN: deterministic, noise not measured" in text
+
+
+def test_temperature_zero_without_a_pair_uses_interval_and_sign_test(harnesses):
+    batch("a", [harnesses["base"]], passing(0))
+    batch("b", [harnesses["new"]], passing(*range(10)))
+    text = versus("a", "b")
+    assert "no A/A pair; both sides ran at temperature 0" in text and "verdict: GAIN" in text
+    # Once the candidate has run twice and differed, that pair is measured noise again.
+    batch("c", [harnesses["new"]], passing(0, 1), seed=3)
+    assert "WITHIN NOISE" in versus("a", "c")
 
 
 def test_differing_thinking_is_warned(harnesses):

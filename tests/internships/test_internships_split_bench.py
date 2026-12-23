@@ -10,20 +10,20 @@ from lab.tasks.internships.bench import create
 from internships_helpers import labeled_set
 
 
-def test_split_needs_a_hundred_labels():
-    labeled_set(99)
-    with pytest.raises(ValueError, match="at least 100"):
+def test_split_needs_150_labels():
+    labeled_set(149)
+    with pytest.raises(ValueError, match="at least 150"):
         split.make_split()
 
 
 def test_split_is_balanced_deterministic_and_frozen():
-    ids = labeled_set(130)
+    ids = labeled_set(180)
     labels = store.Labels(store.data_root() / "labels.json").all()
     parts = split.assign(labels)
     assert parts == split.assign(dict(reversed(list(labels.items()))))
-    assert split.make_split() == {"tune": 40, "check": 20, "locked": 40, "unused": 30}
+    assert split.make_split() == {"tune": 60, "check": 20, "locked": 70, "unused": 30}
     used = parts["tune"] + parts["check"] + parts["locked"]
-    assert len(set(used)) == 100 and set(used) | set(parts["unused"]) == set(ids)
+    assert len(set(used)) == 150 and set(used) | set(parts["unused"]) == set(ids)
     share = Counter(v["fit"] for v in labels.values())
     for name, size in split.SIZES.items():
         got = Counter(labels[p]["fit"] for p in parts[name])
@@ -33,14 +33,14 @@ def test_split_is_balanced_deterministic_and_frozen():
         split.make_split()
     with pytest.raises(LockedSplitError):
         split.make_split(force=True)
-    assert split.make_split(force=True, allow_locked=True)["locked"] == 40
+    assert split.make_split(force=True, allow_locked=True)["locked"] == 70
 
 
 def test_nothing_locked_stays_in_data():
-    labeled_set(100)
+    labeled_set(150)
     split.make_split()
     locked = split.locked_ids()
-    assert len(locked) == 40
+    assert len(locked) == 70
     labels = store.Labels(store.data_root() / "labels.json").all()
     public = split.split_file().read_text(encoding="utf-8")
     for pid in locked:
@@ -50,7 +50,7 @@ def test_nothing_locked_stays_in_data():
 
 
 def test_interrupted_split_is_finished_on_the_next_run(monkeypatch):
-    labeled_set(100)
+    labeled_set(150)
     monkeypatch.setattr(split, "_finish", lambda public: (_ for _ in ()).throw(KeyboardInterrupt))
     with pytest.raises(KeyboardInterrupt):
         split.make_split()
@@ -60,11 +60,11 @@ def test_interrupted_split_is_finished_on_the_next_run(monkeypatch):
 
 
 def test_interrupted_split_recovery():
-    labeled_set(100)
+    labeled_set(150)
     split.make_split()
     public = store.read_json(split.split_file(), {})
     store.write_json(split.split_file(), {**public, "complete": False})
-    assert split.make_split()["locked"] == 40
+    assert split.make_split()["locked"] == 70
     assert store.read_json(split.split_file(), {})["complete"]
 
 
@@ -72,7 +72,7 @@ def test_bench_tasks_and_grading():
     bench = create()
     with pytest.raises(FileNotFoundError):
         bench.load_tasks("tune")
-    labeled_set(100)
+    labeled_set(150)
     split.make_split()
     for name, size in split.SIZES.items():
         tasks = bench.load_tasks(name)
@@ -90,7 +90,7 @@ def test_bench_tasks_and_grading():
 
 
 def test_fingerprint_follows_gold_and_a_changed_posting_is_refused():
-    labeled_set(100)
+    labeled_set(150)
     split.make_split()
     before = {t.id: t.fingerprint for t in create().load_tasks("tune")}
     pid = next(iter(before))
@@ -102,3 +102,11 @@ def test_fingerprint_follows_gold_and_a_changed_posting_is_refused():
     store.posting_path(pid).write_text("edited", encoding="utf-8")
     with pytest.raises(ValueError, match="hash mismatch"):
         create().load_tasks("tune")
+
+
+def test_split_pattern_has_the_requested_shares_spread_evenly():
+    assert split.SIZES == {"tune": 60, "check": 20, "locked": 70}
+    block = split.PATTERN
+    assert len(block) == 15
+    assert {n: block.count(n) for n in split.SIZES} == {"tune": 6, "check": 2, "locked": 7}
+    assert max(len(run) for run in "".join(n[0] for n in block * 2).split("t")) <= 3

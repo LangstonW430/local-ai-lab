@@ -1,9 +1,10 @@
-"""`lab report` and `lab compare`."""
+"""`lab report`, `lab compare` and `lab power`."""
 
 from __future__ import annotations
 
 import argparse
 
+from lab.reports import power
 from lab.reports.compare import compare
 from lab.reports.data import load_batch, printable
 from lab.reports.report import render
@@ -44,3 +45,4 @@ def register_cli(subparsers) -> None:
     compare_parser.add_argument("--force", action="store_true", help="compare despite setup mismatches")
     compare_parser.add_argument("--allow-locked", action="store_true", help="read locked batches (logged)")
     compare_parser.set_defaults(func=_compare)
+    power.register_cli(subparsers)

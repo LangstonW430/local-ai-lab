@@ -73,7 +73,7 @@ def register_cli(subparsers: argparse._SubParsersAction) -> None:
     label.add_argument("--allow-locked", action="store_true")
     label.set_defaults(func=_label)
 
-    make = commands.add_parser("split", help="freeze 40 tune / 20 check / 40 locked")
+    make = commands.add_parser("split", help="freeze 60 tune / 20 check / 70 locked")
     make.add_argument("--force", action="store_true")
     make.add_argument("--allow-locked", action="store_true")
     make.set_defaults(func=_split)

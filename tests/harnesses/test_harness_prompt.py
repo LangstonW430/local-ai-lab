@@ -30,7 +30,7 @@ def test_study_run_retrieves_pages_from_the_question(harness):
 
 @pytest.mark.parametrize("harness", BASELINES)
 def test_internships_run(harness):
-    labeled_set(100)
+    labeled_set(150)
     split.make_split()
     gold = store.Labels(store.data_root() / "labels.json").all()
 

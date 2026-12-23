@@ -29,6 +29,15 @@ def harnesses(tmp_path):
     return {name: write_harness(tmp_path, name) for name in ("base", "new")}
 
 
+@pytest.fixture
+def sampled(harnesses):
+    """The same two harnesses at a temperature above 0, where an A/A pair is needed."""
+    for folder in harnesses.values():
+        with open(f"{folder}/harness.toml", "a", encoding="utf-8") as f:
+            f.write("[sampling]\ntemperature = 0.7\n")
+    return harnesses
+
+
 def batch(name, folders, client, bench=None, split="tune", **spec):
     run_batch(BatchSpec(name, "study", split, folders, **spec), bench or Bench(TASKS, split=split), client,
               Store(), out=lambda line: None)
@@ -67,9 +76,9 @@ def test_infrastructure_errors_are_excluded_and_warned(harnesses):
     assert "excluded 1 infrastructure error(s)" in text and "pass rate          100%" in text
 
 
-def test_no_gain_is_claimed_without_an_aa_pair(harnesses):
-    batch("a", [harnesses["base"]], passing(0))
-    batch("b", [harnesses["new"]], passing(*range(10)))
+def test_no_gain_is_claimed_without_an_aa_pair(sampled):
+    batch("a", [sampled["base"]], passing(0))
+    batch("b", [sampled["new"]], passing(*range(10)))
     text = versus("a", "b")
     assert "NOISE UNMEASURED" in text and "8% -> 83%" in text and "better 9, worse 0" in text
 

@@ -6,15 +6,10 @@ Run everything from the repository root in PowerShell.
 estimates from about 100 tokens/s reading and 20 tokens/s writing, with thinking off. Your
 first runs give real numbers; use those.
 
-## 0. Review and publish
+## 0. The repository
 
-Nothing has been pushed. `main` still has only the first commit, with a weak `.gitignore`
-and no hooks, so **do not switch to `main` and commit there** before merging `lab-build`.
-
-```powershell
-git log --oneline main..lab-build
-git push -u origin lab-build      # then merge it into main
-```
+Everything is on `main`, which is pushed to GitHub. Work on a branch and merge when the
+tests pass. A new clone needs `git config core.hooksPath .githooks` to get the checks.
 
 ## 1. Load the model and do the first real runs (about 10-20 min)
 
@@ -57,11 +52,11 @@ drive or private storage.
 
 ## 3. Label internship postings (your time)
 
-150 postings are collected. You need at least 100 labels.
+150 postings are collected. You need 150 labels.
 
 ```powershell
 uv run python -m lab internships label
-uv run python -m lab internships split
+uv run python -m lab internships split      # 60 tune, 20 check, 70 locked
 ```
 
 A few days later, measure how often you agree with yourself:
@@ -93,18 +88,16 @@ no person has reviewed them.
 
 ## 6. Measure the baselines on tune
 
-Measure noise first: the same setup twice, with different seeds.
+The baselines run at temperature 0, where a rerun repeats itself: one run per task, and no
+noise runs. [comparing.md](comparing.md) says how verdicts are decided and how large a gain
+each number of tasks can detect.
 
 ```powershell
-# about 25 min each
-uv run python -m lab run --bench internships --split tune --harness plain --seed 1 --batch aa-int-1
-uv run python -m lab run --bench internships --split tune --harness plain --seed 2 --batch aa-int-2
-
-# 40 tasks x 2 harnesses, one repeat: about 50 min
+# 60 postings x 2 harnesses: about 1 h 15 min
 uv run python -m lab run --bench internships --split tune --harness plain --harness careful --seed 1 --batch int-base-1
 
-# 24 questions x 2 harnesses x 3 repeats: about 1 h
-uv run python -m lab run --bench study --split tune --harness plain --harness careful --repeats 3 --seed 1 --batch study-base-1
+# 24 questions x 2 harnesses: about 20 min
+uv run python -m lab run --bench study --split tune --harness plain --harness careful --seed 1 --batch study-base-1
 
 # Bug fixing is the slow one. Run overnight; the same command resumes it.
 uv run python -m lab run --bench bugfix --split tune --harness careful --harness agent --harness pi --seed 1 --max-hours 8 --batch bug-base-1
@@ -122,7 +115,7 @@ Copy `harnesses/template`, read [writing-a-harness.md](writing-a-harness.md), an
 **locked** once, at the end:
 
 ```powershell
-uv run python -m lab run --bench bugfix --split locked --allow-locked --harness careful --harness <yours> --repeats 3 --batch final-1
+uv run python -m lab run --bench bugfix --split locked --allow-locked --harness careful --harness <yours> --batch final-1
 ```
 
 ## Second model

@@ -38,7 +38,9 @@ Newest last. "Check this" marks ones the owner may want to overrule.
 13. A limit or harness crash is a finished failed run. A server error that a healthy server
     repeats three times becomes `server_error`, a failed run.
 14. `GAIN` or `LOSS` needs at least 8 tasks, a difference above the A/A gap, a bootstrap
-    interval excluding zero and a sign test. Otherwise `INCONCLUSIVE`.
+    interval excluding zero and a sign test. Otherwise `INCONCLUSIVE`. At temperature 0 a
+    rerun repeats itself, so there is no gap: the interval and the sign test decide, also
+    when no A/A pair was run. *Check this.*
 15. Context recommendation: 32,768 (see `running.md`).
 
 ## Baselines

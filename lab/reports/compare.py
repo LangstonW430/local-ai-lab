@@ -20,6 +20,7 @@ ALPHA = 0.05  # the sign test must reach this too
 # A difference in any of these means the two sides did not run on the same setup.
 SETUP = ("client", "model_id", "model_file_hash", "context_length", "engine", "engine_version")
 SAMPLING = ("temperature", "top_p", "thinking_requested", "max_tokens")
+DETERMINISTIC = "deterministic, noise not measured"
 
 
 def bootstrap_interval(differences: list[float], seed: int = 0) -> tuple[float, float]:
@@ -94,8 +95,10 @@ class Noise:
     changed: int  # tasks whose rate differed
     tasks: int
     source: str
-    # Same batch seed and nothing differed: the runs were replays, which measure nothing.
+    # Temperature 0 and nothing differed: a rerun repeats itself, so there is no gap to beat.
     deterministic: bool = False
+    # Sampled, but the same batch seed replayed it: the pair says nothing either way.
+    replay: bool = False
 
 
 def noise_between(a: Side, b: Side) -> Noise | None:
@@ -113,9 +116,14 @@ def noise_between(a: Side, b: Side) -> Noise | None:
     changed = sum(x != y for x, y in pairs.values())
     # On check only the pass rates may be looked at.
     same = gap == 0 if not shows_task_detail(a.batch.split) else changed == 0
-    seed = a.batch.config.get("seed")
-    return Noise(gap, changed, len(pairs), f"{a.label} vs {b.label}",
-                 same and seed == b.batch.config.get("seed"))
+    deterministic = same and at_zero(a, b)
+    replay = same and not deterministic and a.batch.config.get("seed") == b.batch.config.get("seed")
+    return Noise(gap, changed, len(pairs), f"{a.label} vs {b.label}", deterministic, replay)
+
+
+def at_zero(*sides: Side) -> bool:
+    """Every finished run of every side sampled at temperature 0."""
+    return all(_values(s, "temperature") == {0} for s in sides)
 
 
 def applies(a: Side, base: Side) -> bool:
@@ -124,8 +132,8 @@ def applies(a: Side, base: Side) -> bool:
 
 
 def find_noise(store: Store, sides: list[Side], allow_locked: bool) -> Noise | None:
-    """The largest gap among all A/A pairs of the harnesses being compared. A deterministic
-    pair is returned only if there is nothing better, so that compare can say why."""
+    """The largest gap among all A/A pairs of the harnesses being compared. A pair that
+    measured nothing is returned only if there is nothing better, so compare can say why."""
     bench, split = sides[0].batch.bench, sides[0].batch.split
     batches: list[Batch] = [
         load_batch(store, row["id"], allow_locked=allow_locked, action="compare (noise)")
@@ -145,22 +153,27 @@ def find_noise(store: Store, sides: list[Side], allow_locked: bool) -> Noise | N
                 if candidate.done and applies(candidate, sides[0]):
                     same.append(candidate)
         found += [n for x, y in combinations(same, 2) if (n := noise_between(x, y))]
-    return max(found, key=lambda n: (not n.deterministic, n.gap, n.changed), default=None)
+    return max(found, key=lambda n: (not (n.deterministic or n.replay), n.gap, n.changed), default=None)
 
 
 def verdict(gain: float, interval: tuple[float, float] | None, noise: Noise | None,
             tasks: int, better: int = 0, worse: int = 0) -> str:
-    """interval is None on the check split, where only pass rates may be used."""
-    if noise is None or noise.deterministic:
+    """interval is None on the check split, where only pass rates may be used. A
+    deterministic noise has no gap: the interval and the sign test decide alone."""
+    if noise is None or noise.replay:
         return "NOISE UNMEASURED: no gain is claimed. Run an A/A pair (docs/comparing.md)."
-    if abs(gain) <= noise.gap + 1e-12:
-        return f"WITHIN NOISE: the difference is not larger than the A/A gap ({noise.gap * 100:.1f} points)."
     word = "gain" if gain > 0 else "loss"
-    above = f"above the A/A gap ({noise.gap * 100:.1f} points)"
+    if noise.deterministic:
+        above = DETERMINISTIC
+    elif abs(gain) <= noise.gap + 1e-12:
+        return f"WITHIN NOISE: the difference is not larger than the A/A gap ({noise.gap * 100:.1f} points)."
+    else:
+        above = f"above the A/A gap ({noise.gap * 100:.1f} points)"
     if tasks < MIN_TASKS:
         return f"INCONCLUSIVE: {above}, but {tasks} tasks are too few (at least {MIN_TASKS} are needed)."
     if interval is None:
-        return (f"INCONCLUSIVE on its own: the {word} is {above}, but check shows no evidence over "
+        stated = f"{above}" if noise.deterministic else f"the {word} is {above}"
+        return (f"INCONCLUSIVE on its own: {stated}, but check shows no evidence over "
                 "tasks. Confirm on tune.")
     if interval[0] <= 0 <= interval[1]:
         return f"INCONCLUSIVE: {above}, but the interval over tasks includes zero."
@@ -209,9 +222,14 @@ def compare_pair(base: Side, new: Side, noise: Noise | None, force: bool) -> str
     seen = [{r["thinking"] for r in s.done} - {None} for s in (base, new)]
     if seen[0] != seen[1]:
         lines.append("WARNING: observed thinking differs between the sides (see lab report)")
-    if noise is not None and noise.deterministic:
+    if noise is None and at_zero(base, new):
+        noise = Noise(0.0, 0, 0, "no A/A pair; both sides ran at temperature 0", deterministic=True)
+    if noise is not None and noise.replay:
         lines.append(f"WARNING: the A/A pair ({noise.source}) used the same seed and gave identical results, "
                      "so it measures no noise. Run it with another --seed (docs/comparing.md).")
+    if noise is not None and noise.deterministic:
+        lines.append(f"NOTE: {DETERMINISTIC} ({noise.source}). The interval over tasks and the sign test "
+                     "decide the verdict; no A/A gap is applied.")
     forced = "FORCED ON INCOMPLETE DATA (missing runs can flip this): " if incomplete else ""
     pairs = paired(base, new)
     if not pairs:
@@ -236,7 +254,8 @@ def compare_pair(base: Side, new: Side, noise: Noise | None, force: bool) -> str
         f"tasks better {better}, worse {worse}, same {len(pairs) - better - worse} "
         f"(sign test p = {sign_test(better, worse):.3f})",
         f"time per solved task: {time_per_solved(base.done)} -> {time_per_solved(new.done)}",
-        "noise: unmeasured" if noise is None or noise.deterministic else
+        "noise: unmeasured" if noise is None or noise.replay else
+        f"noise: {DETERMINISTIC}" if noise.deterministic else
         f"noise: A/A gap {noise.gap * 100:.1f} points, {noise.changed} of {noise.tasks} tasks changed "
         f"({noise.source})",
         f"verdict: {forced}{verdict(gain, (low, high), noise, len(pairs), better, worse)}",

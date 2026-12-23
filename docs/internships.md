@@ -8,7 +8,7 @@ whether it is worth it. Your labels are the answer key.
 ```
 python -m lab internships collect      # about 150 postings; safe to re-run, only adds
 python -m lab internships label        # you label; quit any time with q
-python -m lab internships split        # once, after at least 100 labels
+python -m lab internships split        # once, after at least 150 labels
 python -m lab internships label --relabel   # a few days later, blind second pass
 python -m lab internships agreement
 ```
@@ -64,8 +64,8 @@ Low agreement means the labels, not the model, limit what the benchmark can tell
 
 ## Split
 
-40 tune, 20 check, 40 locked, stratified on fit and eligible, the same every time for the
-same labels. With more than 100 labels, 100 are sampled evenly across the strata and the
+60 tune, 20 check, 70 locked, stratified on fit and eligible, the same every time for the
+same labels. It needs 150 labels; with more, 150 are sampled evenly across the strata and the
 rest belong to no split.
 
 The split is made once. Tune and check labels are then frozen: `label` no longer offers

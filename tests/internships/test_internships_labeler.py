@@ -70,7 +70,7 @@ def test_scrolling_and_untrusted_text_on_screen():
 
 
 def test_split_postings_are_frozen_in_the_labeler():
-    labeled_set(102)
+    labeled_set(152)
     split.make_split()
     items = review.label_items()
     assert len(items) == 2  # the unused extras only
@@ -98,11 +98,11 @@ def test_relabel_is_blind_separate_and_measured():
 
 
 def test_relabel_hides_locked_items_without_the_flag():
-    labeled_set(100)
+    labeled_set(150)
     split.make_split()
     locked = set(split.locked_ids())
-    assert not locked & {i.id for i in review.relabel_items(100, allow_locked=False)}
-    items = review.relabel_items(100, allow_locked=True)
+    assert not locked & {i.id for i in review.relabel_items(150, allow_locked=False)}
+    items = review.relabel_items(150, allow_locked=True)
     assert locked <= {i.id for i in items}
     drive([i for i in items if i.id in locked][:1], one(), relabel=True)
     assert store.Labels(store.locked_root() / "relabels.json").all()
