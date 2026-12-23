@@ -32,6 +32,26 @@ class Batch:
     rows: list[dict[str, Any]]  # every row, rulings applied
     harnesses: list[str] = field(default_factory=list)
 
+    def hidden_reason(self) -> str | None:
+        """Why no pass rate of this batch may be shown, or None. A check rate over part of
+        the plan would, run by run, reveal single tasks: it is shown only once every planned
+        (task, harness, repeat) is done and the plan covers the whole split."""
+        if self.split != "check":
+            return None
+        tasks = set(self.config.get("tasks", {}))
+        if len(tasks) < MIN_CHECK_TASKS:
+            return f"a check result over fewer than {MIN_CHECK_TASKS} tasks would reveal single tasks"
+        whole = self.config.get("split_tasks")
+        if not whole or not set(whole) <= tasks:
+            return "the batch plan does not cover the whole check split (run the batch again)"
+        done = {(r["task_id"], r["harness"], r["repeat"]) for r in self.rows if r["status"] == "done"}
+        planned = [(t, h, r) for t in tasks for h in self.config.get("harnesses", {})
+                   for r in range(self.config.get("repeats", 1))]
+        missing = sum(key not in done for key in planned)
+        if missing:
+            return f"{missing} of {len(planned)} planned runs are not done (run the batch again)"
+        return None
+
 
 @dataclass
 class Side:
@@ -45,6 +65,7 @@ class Side:
     infra_errors: int
     unfinished: int
     not_run: int
+    hidden: str | None = None  # set: `done` is left empty, so no rate can be computed
 
     @property
     def label(self) -> str:
@@ -106,17 +127,14 @@ def side(batch: Batch, harness: str) -> Side:
     recorded = batch.config.get("harnesses", {}).get(harness)
     version, digest = recorded or (rows[0]["harness_version"], rows[0]["harness_hash"])
     planned = len(batch.config.get("tasks", {})) * batch.config.get("repeats", 1)
-    result = Side(
-        batch, harness, str(version), digest,
-        done=[r for r in rows if r["status"] == "done"],
+    hidden = batch.hidden_reason()
+    return Side(
+        batch, harness, str(version), digest, hidden=hidden,
+        done=[] if hidden else [r for r in rows if r["status"] == "done"],
         infra_errors=sum(r["status"] == "infra_error" for r in rows),
         unfinished=sum(r["status"] == "running" for r in rows),
         not_run=max(0, planned - len(rows)),
     )
-    if batch.split == "check" and result.done and len(result.by_task()) < MIN_CHECK_TASKS:
-        raise ReportError(f"a check result over fewer than {MIN_CHECK_TASKS} tasks is not shown: "
-                          "it would reveal single tasks")
-    return result
 
 
 def exclusion_warning(s: Side) -> str | None:

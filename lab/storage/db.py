@@ -17,13 +17,15 @@ from typing import Any, Callable, Iterator
 
 from lab.core.access import require_access
 from lab.core.config import db_path
+from lab.core.context import clean_text
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 OPEN_RETRY_S = 10.0
 _SCHEMA = Path(__file__).resolve().parents[1] / "core" / "schema.sql"
 _RESULT_COLUMNS = (
     "passed", "score", "error_type", "review_flag", "thinking", "steps", "total_time_s", "ttft_s",
     "tokens_read", "tokens_written", "tokens_reprocessed", "cost_usd", "details_json", "finished_at",
+    "server_failures",
 )
 _START_COLUMNS = (
     "batch_id", "task_id", "task_hash", "bench", "split", "harness", "harness_version", "harness_hash",
@@ -71,9 +73,13 @@ class Store:
         if version == SCHEMA_VERSION:
             return  # opening for reading must not need the write lock
         db.execute("BEGIN IMMEDIATE")
+        # Read again under the write lock: another process may have migrated meanwhile.
+        version = db.execute("PRAGMA user_version").fetchone()[0]
         for statement in _SCHEMA.read_text(encoding="utf-8").split(";\n"):
             if statement.strip():
                 db.execute(statement)
+        if version == 1:
+            db.execute("ALTER TABLE runs ADD COLUMN server_failures INTEGER NOT NULL DEFAULT 0")
         db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
         db.execute("COMMIT")
 
@@ -122,6 +128,15 @@ class Store:
         )
         return {tuple(row) for row in rows}
 
+    def open_runs(self, batch_id: str) -> dict[tuple[str, str, str, int], tuple[str, int]]:
+        """(status, server_failures) of every run of the batch that is not done."""
+        rows = self._db.execute(
+            "SELECT task_id, harness, harness_version, repeat, status, server_failures FROM runs "
+            "WHERE batch_id = ? AND status != 'done'",
+            (batch_id,),
+        )
+        return {tuple(row)[:4]: (row["status"], row["server_failures"]) for row in rows}
+
     def batch_cost(self, batch_id: str) -> float:
         row = self._db.execute("SELECT SUM(cost_usd) FROM runs WHERE batch_id = ?", (batch_id,)).fetchone()
         return row[0] or 0.0
@@ -133,15 +148,16 @@ class Store:
         key = (fields["batch_id"], fields["task_id"], fields["harness"], fields["harness_version"], fields["repeat"])
         where = "batch_id = ? AND task_id = ? AND harness = ? AND harness_version = ? AND repeat = ?"
         with self._write() as db:
-            old = db.execute(f"SELECT status FROM runs WHERE {where}", key).fetchone()
+            old = db.execute(f"SELECT status, server_failures FROM runs WHERE {where}", key).fetchone()
             if old is not None and old["status"] == "done":
                 raise ValueError(f"run already finished: {key}")
             db.execute(f"DELETE FROM runs WHERE {where}", key)
             columns = ", ".join(_START_COLUMNS)
             marks = ", ".join("?" * len(_START_COLUMNS))
             cursor = db.execute(
-                f"INSERT INTO runs ({columns}, status, started_at) VALUES ({marks}, 'running', ?)",
-                [*(fields[c] for c in _START_COLUMNS), now()],
+                f"INSERT INTO runs ({columns}, status, started_at, server_failures) "
+                f"VALUES ({marks}, 'running', ?, ?)",
+                [*(fields[c] for c in _START_COLUMNS), now(), old["server_failures"] if old else 0],
             )
         return cursor.lastrowid
 
@@ -150,6 +166,8 @@ class Store:
             raise ValueError(f"bad final status {status!r}")
         if "details" in results:
             results["details_json"] = json.dumps(results.pop("details"), ensure_ascii=False, default=repr)
+        # Grading details can hold text decoded from model output: keep it writable.
+        results = {k: clean_text(v) if isinstance(v, str) else v for k, v in results.items()}
         results["finished_at"] = now()
         unknown = set(results) - set(_RESULT_COLUMNS)
         if unknown:

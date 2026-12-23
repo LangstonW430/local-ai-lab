@@ -33,6 +33,6 @@ or any locked task or its description. Do not bypass the pre-commit check.
 - Smart App Control is on: no unsigned native binaries. Keep the runtime pure Python and
   the task toolchain pure JavaScript (no vite, esbuild, vitest or TypeScript 7).
 - Tests: `uv run python -m pytest`. They must pass without LM Studio running.
-- One process at a time may use the local model; the runner holds `data/model.lock`.
+- One process at a time may use the local model; the runner holds `%LOCALAPPDATA%\local-ai-lab\model.lock`.
 - Task files are hashed into results. Editing a task invalidates its earlier runs.
 - Change `lab/core/` deliberately: everything codes against it.

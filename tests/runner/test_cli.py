@@ -17,7 +17,7 @@ def test_run_and_preflight_with_the_fake_client(tmp_path, capsys):
     assert lab_cli.main(["preflight", *common]) == 0
     assert "OK" in capsys.readouterr().out
     assert lab_cli.main(["run", *common, "--batch", "cli", "--task", "task-1", "--task", "task-2"]) == 0
-    assert "pass rate 0% (0/2" in capsys.readouterr().out
+    assert "pass rate 0% (mean over 2 tasks; 0/2" in capsys.readouterr().out
     with Store() as store:
         assert [r["task_id"] for r in store.query_runs()] == ["task-1", "task-2"]
 

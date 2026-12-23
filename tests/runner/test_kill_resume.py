@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from fakes import write_harness
-from lab.core.config import data_dir
+from lab.runner.lock import lock_path
 from lab.storage import Store
 
 HERE = Path(__file__).resolve().parent
@@ -61,7 +61,7 @@ def test_killed_batch_resumes_without_repeating_finished_runs(tmp_path):
     finished = {r["id"]: r for r in rows() if r["status"] == "done"}
     assert 3 <= len(finished) < 8
     assert [r["status"] for r in rows()].count("running") == 1
-    assert (data_dir() / "model.lock").read_bytes()  # the dead holder left its PID behind
+    assert lock_path().read_bytes()  # the dead holder left its PID behind
 
     assert start(harness, second_log, 0.0).wait(timeout=60) == 0
 

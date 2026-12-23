@@ -63,9 +63,33 @@ You may raise `--repeats` or run a subset of the tasks. Changes to the lab's own
 code, including graders, are **not** detected.
 
 **Order:** repeats are the outer loop, so a batch cut short still covers every task. The
-harness that goes first rotates per task and repeat.
+harness order changes per task and repeat in a balanced design: over one cycle (as many
+task-repeats as harnesses for an even number, twice that for an odd one) each harness is
+in every position, and follows every other one, equally often. Runs that ended in
+`infra_error` earlier are retried after everything else.
+
+**Batch names** are case-insensitive: `Study` is refused if `study` exists (they would
+share a transcript folder on NTFS).
 
 **Failures.** Server trouble marks a run `infra_error`; three in a row stop the batch.
+A transcript that cannot be written is server trouble too, whatever the harness does with
+the error.
+
+Some server errors are the model's doing (for example HTTP 500 "Failed to parse tool call
+arguments"). Each time a server answers a run with HTTP 400, 500 or an error inside the
+stream, and then passes a health check (reachable, same model and context), the lab counts
+it. At the third such failure of the same run, across invocations, it is stored as a
+finished, failed run with `error_type` `server_error`. Connection failures, other HTTP
+codes, load failures and failed health checks are never counted. A fault of your own setup
+that makes a healthy server answer every request with 400 or 500 would be counted too: if
+`server_error` shows up in many runs, read `details` and start a new batch.
+
+**Timeouts.** A call that passes the run's deadline is a finished `timeout` if the model was
+answering. It is `infra_error` instead if the server fails a health check afterwards, or
+if not one token arrived although the call had at least 60 s (or half of `timeout_s`, if
+that is less). A model that is simply too slow to produce a first token within
+`timeout_s` therefore stays `infra_error`: raise `timeout_s` (which starts a new batch).
+
 Timeout, step limit, context overflow and harness exceptions are finished, failed runs
 (`score` is NULL: count it as 0). A bug-fixing workspace is still graded after such a
 failure and the result kept in `details.graded_anyway`, but the run stays failed. If the
@@ -77,10 +101,14 @@ use CPU, skewing later timings) until the process exits. Restart the batch if yo
 warning. A harness that calls the model or runs subprocesses without going through `ctx`
 is not policed at all.
 
-**One model user.** `data/model.lock` is an operating-system lock holding the PID. It is
-released when the process dies, so a leftover file never needs deleting.
+**One model user.** `%LOCALAPPDATA%\local-ai-lab\model.lock` is an operating-system lock
+holding the PID, shared by every checkout and `LAB_ROOT` of your Windows user (`LAB_LOCK`
+names another file). It is released when the process dies, so a leftover file never needs
+deleting.
 
-**Check split:** output is progress counts and pass rates only. Transcripts are still
+**Check split:** output is progress counts and pass rates only. No pass rate is shown, by
+`run`, `report` or `compare`, until every planned (task, harness, repeat) of the batch is
+done and the plan covers the whole split (at least 5 tasks). Transcripts are still
 written under `data/transcripts/check/`; do not open them.
 
 **Caching.** Both servers reuse the prompt cache between calls, also across runs. Time to

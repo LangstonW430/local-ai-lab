@@ -38,7 +38,7 @@ from lab.core.types import (
     ToolSpec,
 )
 from lab.tools.fsutil import safe_rmtree
-from lab.tools.sandbox import SandboxError
+from lab.tools.sandbox import SandboxError, _pid_alive
 
 PACKAGE = "@earendil-works/pi-coding-agent"
 INSTALL = "npm ci --ignore-scripts --prefix lab/harnesses/pi_node"
@@ -308,6 +308,21 @@ def _drain(stream, keep: list[bytes]) -> None:
             size -= len(keep.pop(0))
 
 
+def sweep_stale(root: Path) -> None:
+    """Remove pi-* folders left by processes that died (as the sandbox does for run-*)."""
+    for path in root.glob("pi-*"):
+        try:
+            owner = path / "owner"
+            if owner.is_file():
+                if _pid_alive(int(owner.read_text())):
+                    continue
+            elif time.time() - path.stat().st_mtime < 3600:
+                continue
+            safe_rmtree(path)
+        except (OSError, ValueError):
+            continue  # someone else is using or removing it
+
+
 class PiHarness:
     def run(self, ctx: HarnessContext) -> HarnessResult:
         node = shutil.which("node")
@@ -321,7 +336,9 @@ class PiHarness:
 
         root = work_root()
         root.mkdir(parents=True, exist_ok=True)
+        sweep_stale(root)
         temp = Path(os.path.realpath(tempfile.mkdtemp(prefix="pi-", dir=root)))
+        (temp / "owner").write_text(str(os.getpid()))
         bridge = Bridge(ctx)
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(bridge))
         server.daemon_threads = True

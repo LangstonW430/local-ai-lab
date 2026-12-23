@@ -1,4 +1,4 @@
--- Schema version 1. Change only with a migration and a PRAGMA user_version bump.
+-- Schema version 2. Change only with a migration and a PRAGMA user_version bump.
 CREATE TABLE IF NOT EXISTS batches (
     id          TEXT PRIMARY KEY,   -- the --batch name; resuming reuses it
     created_at  TEXT NOT NULL,
@@ -43,6 +43,8 @@ CREATE TABLE IF NOT EXISTS runs (
     details_json        TEXT,
     started_at          TEXT NOT NULL,
     finished_at         TEXT,
+    -- Times a healthy server answered this run with an error. Kept across retries.
+    server_failures     INTEGER NOT NULL DEFAULT 0,
     UNIQUE (batch_id, task_id, harness, harness_version, repeat)
 );
 

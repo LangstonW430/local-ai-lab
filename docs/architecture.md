@@ -72,7 +72,10 @@ system = "system.md"
 
 **Client**: `server_info()` and `chat(request, timeout_s)`. Unreported values are `None`.
 Raise `ClientError` for infrastructure trouble (the runner retries later),
-`ContextOverflow` or `ClientTimeout` for outcomes that count as a failed run.
+`ContextOverflow` or `ClientTimeout` for outcomes that count as a failed run. Two optional
+attributes refine this: `ClientError.server_reply` (the server answered with an error the
+request may have caused) and `ClientTimeout.received` (False: no token arrived, so the
+server is taken to be hung).
 
 **Commands**: a module adds subcommands with `register_cli(subparsers)` and
 `set_defaults(func=...)`; `lab/cli.py` lists the modules. Command groups: `run`,
@@ -86,7 +89,8 @@ tune: all visible. check: pass rate only. locked: `--allow-locked`, every use lo
 ## Results and resume
 
 One row per (batch, task, harness, version, repeat). Re-running a batch skips rows that are
-`done` and redoes `running` (crashed) and `infra_error` rows. A batch refuses to resume if
+`done` and redoes `running` (crashed) and `infra_error` rows, the latter last. A row's
+`server_failures` survives the redo; at 3 it becomes `done` with `server_error`. A batch refuses to resume if
 the task, harness hash, model, context size or seed no longer match what it started with.
 
 `tokens_read` is all prompt tokens sent; `tokens_reprocessed` is those the engine evaluated

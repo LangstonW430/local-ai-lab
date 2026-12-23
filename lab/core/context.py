@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -51,6 +51,42 @@ def strip_thinking(text: str) -> str:
     if "</think>" in text:
         text = text.split("</think>")[-1]
     return text.strip()
+
+
+def clean_text(text: str) -> str:
+    """Valid UTF-8 whatever the model sent: a split surrogate pair is rejoined and a lone
+    surrogate becomes U+FFFD. Lone surrogates cannot be written to the database or a file."""
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
+def clean(value: Any) -> Any:
+    """clean_text on every string in a JSON-like value."""
+    if isinstance(value, str):
+        return clean_text(value)
+    if isinstance(value, dict):
+        return {clean(k): clean(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [clean(v) for v in value]
+    return value
+
+
+def _clean_call(call: ToolCall) -> ToolCall:
+    return ToolCall(clean_text(call.id), clean_text(call.name), clean(call.arguments),
+                    clean_text(call.raw_arguments))
+
+
+def _clean_response(response: ChatResponse) -> ChatResponse:
+    text = {name: clean_text(value) for name in ("content", "reasoning", "finish_reason", "model")
+            if isinstance(value := getattr(response, name), str)}
+    return replace(response, tool_calls=tuple(map(_clean_call, response.tool_calls)), **text)
+
+
+class TranscriptError(Exception):
+    """The transcript could not be written. The lab's fault, never a result."""
 
 
 class Metrics:
@@ -109,6 +145,7 @@ class Transcript:
 
     def __init__(self, path: Path | None):
         self.path = path
+        self.failure: OSError | None = None  # stays set even if a harness swallows the error
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("", encoding="utf-8")
@@ -117,8 +154,12 @@ class Transcript:
         if self.path is None:
             return
         line = json.dumps({"t": time.time(), "kind": kind, **data}, ensure_ascii=False, default=str)
-        with self.path.open("a", encoding="utf-8") as f:
-            f.write(line + "\n")
+        try:
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(clean_text(line) + "\n")
+        except OSError as exc:
+            self.failure = exc
+            raise TranscriptError(f"cannot write the transcript: {exc}") from exc
 
 
 class HarnessContext:
@@ -178,6 +219,7 @@ class HarnessContext:
             response = self._client.chat(request, timeout_s=self.time_left())
         except ClientTimeout:
             raise LimitReached(ErrorType.TIMEOUT) from None
+        response = _clean_response(response)  # where model output enters the lab
         self.metrics.record(response)
         self.transcript.write("response", **asdict(response))
         self.check_limits()
@@ -194,6 +236,7 @@ class HarnessContext:
 
     def call_tool(self, call: ToolCall) -> ToolResult:
         self.check_limits()
+        call = _clean_call(call)  # a harness may have decoded these from model text itself
         if self._tools is None or call.name not in {s.name for s in self.tool_specs()}:
             result = ToolResult(False, f"Tool not available: {call.name}", denied=True)
         else:

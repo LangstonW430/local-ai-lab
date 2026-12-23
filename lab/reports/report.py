@@ -64,8 +64,10 @@ def _details(s: Side) -> list[str]:
     for row in rows:
         if not row["passed"]:
             errors[str(row["error_type"])] = errors.get(str(row["error_type"]), 0) + 1
+    partial = f" INCOMPLETE: {s.excluded} planned run(s) missing" if s.excluded else ""
     lines += [
-        f"  pass rate          {pct(s.pass_rate())}  (mean over {len(s.by_task())} tasks, {len(rows)} runs; {spread})",
+        f"  pass rate          {pct(s.pass_rate())}  (mean over {len(s.by_task())} tasks, {len(rows)} runs; "
+        f"{spread}){partial}",
         f"  time per solved    {time_per_solved(rows)}  (all run time / solved runs)",
         f"  solved run time    {solved_times(rows)}",
         f"  time to 1st token  {reported(rows, 'ttft_s', 's', 1)}",
@@ -96,7 +98,10 @@ def render(batch: Batch) -> str:
     warnings = [w for s in sides if (w := exclusion_warning(s))]
     if not shows_task_detail(batch.split):
         lines = [head, "(check split: pass rates only)", ""]
-        lines += table(["harness", "pass rate"], [[s.label, pct(s.pass_rate())] for s in sides])
+        lines += table(["harness", "pass rate"],
+                       [[s.label, "hidden" if s.hidden else pct(s.pass_rate())] for s in sides])
+        if batch.hidden_reason():
+            lines += ["", f"pass rates hidden: {batch.hidden_reason()}"]
         return "\n".join(lines + [""] + warnings).rstrip()
 
     first = batch.rows[0] if batch.rows else {}
@@ -121,7 +126,8 @@ def render(batch: Batch) -> str:
             span = f"{min(times):.0f}-{max(times):.0f}s" if len(times) > 1 else f"{times[0]:.0f}s" if times else "unknown"
             cells.append(f"{sum(bool(r['passed']) for r in runs)}/{len(runs)} {span}")
         rows.append(cells)
-    rows.append(["mean over tasks", *[pct(s.pass_rate()) for s in sides]])
+    incomplete = " (INCOMPLETE)" if any(s.excluded for s in sides) else ""
+    rows.append([f"mean over tasks{incomplete}", *[pct(s.pass_rate()) for s in sides]])
     lines += ["", "Passes per task (runs passed/finished, time):",
               *table(["task", *[printable(s.harness) for s in sides]], rows)]
     for s in sides:

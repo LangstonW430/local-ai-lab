@@ -10,7 +10,7 @@ from lab.core.access import LockedSplitError
 from lab.core.config import data_dir
 from lab.core.types import ClientError, ContextOverflow
 from lab.runner.batch import BatchError, BatchSpec, derive_seed, plan_runs, run_batch, load_configs
-from lab.runner.lock import LockHeld, model_lock
+from lab.runner.lock import LockHeld, lock_path, model_lock
 from lab.storage import Store
 
 
@@ -44,7 +44,7 @@ def test_runs_are_saved_with_server_facts(plain):
     transcripts = {r["transcript_path"] for r in rows}
     assert len(transcripts) == 6
     assert all((data_dir().parent / p).is_file() for p in transcripts)
-    assert any("pass rate 100% (6/6" in line for line in lines)
+    assert any("pass rate 100% (mean over 3 tasks; 6/6" in line for line in lines)
 
 
 def test_harness_order_alternates(tmp_path):
@@ -148,7 +148,7 @@ def test_hung_harness_is_abandoned(tmp_path):
 
 def test_check_split_shows_only_the_pass_rate(tmp_path):
     loud = write_harness(tmp_path, "loud", "print('SECRET', ctx.task.id)\nreturn HarnessResult('yes')")
-    _, _, lines = run([loud], split="check", bench=Bench(split="check"))
+    _, _, lines = run([loud], split="check", bench=Bench(6, split="check"))
     text = "\n".join(lines)
     assert "task-" not in text and "PASS" not in text and "SECRET" not in text and "DETAIL" not in text
     assert "pass rate 100%" in text
@@ -185,7 +185,6 @@ def test_model_lock_excludes_a_second_holder():
 
 
 def test_leftover_lock_file_is_reclaimed():
-    (data_dir()).mkdir(parents=True, exist_ok=True)
-    (data_dir() / "model.lock").write_text("999999", encoding="ascii")
+    lock_path().write_text("999999", encoding="ascii")
     with model_lock():
         pass

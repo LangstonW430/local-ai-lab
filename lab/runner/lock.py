@@ -1,4 +1,7 @@
-"""One process at a time may use the model: data/model.lock.
+"""One process at a time may use the model: <LOCALAPPDATA>/local-ai-lab/model.lock.
+
+The model belongs to the machine, not to one checkout, so every LAB_ROOT of a user shares
+the lock. LAB_LOCK names another file (tests use it).
 
 The lock is an operating-system file lock, so it disappears when its holder dies, however
 it dies. A leftover file is therefore reclaimed automatically and no PID probing is needed
@@ -13,7 +16,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from lab.core.config import data_dir
 
 # Lock a byte far past the content, so other processes can still read the PID.
 _OFFSET = 1 << 30
@@ -39,9 +41,17 @@ def _try_lock(fd: int) -> bool:
     return True
 
 
+def lock_path() -> Path:
+    override = os.environ.get("LAB_LOCK")
+    if override:
+        return Path(override)
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
+    return Path(base) / "local-ai-lab" / "model.lock"
+
+
 @contextmanager
 def model_lock(path: Path | None = None) -> Iterator[Path]:
-    path = path or data_dir() / "model.lock"
+    path = path or lock_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
