@@ -9,15 +9,17 @@ import hashlib
 import os
 import shutil
 import sys
-import textwrap
 from dataclasses import dataclass
 from typing import Callable
 
 from lab.grading.internships import NOT_STATED, normalize_deadline
-from lab.tasks.internships import rubric, store
+from lab.tasks.internships import highlight, rubric, store
 
 SEED = 20261222
 CLEAR = "\x1b[2J\x1b[H"
+# One neutral style for every highlight: white on grey, so nothing reads as good or bad.
+MARK, UNMARK = "\x1b[48;5;239;97m", "\x1b[0m"
+TAB = "\t"
 ENTER, ESC, BACKSPACE, CTRL_C = "\r", "\x1b", "\b", "\x03"
 _SCAN_CODES = {"H": "UP", "P": "DOWN", "I": "PGUP", "Q": "PGDN", "G": "HOME", "O": "END"}
 _ELIGIBLE_KEYS = {"y": "yes", "n": "no", "u": "unclear"}
@@ -118,13 +120,17 @@ class Labeler:
     def _draw(self, item: Item, prompt: str) -> None:
         columns, rows = self.size()
         width = max(20, columns - 1)
-        lines: list[str] = []
-        for line in store.sanitize(item.text).split("\n"):
-            lines.extend(textwrap.wrap(line, width) or [""])
+        # Sanitized first, so the only escape sequences on screen are the highlight's own.
+        lines = highlight.wrap(store.sanitize(item.text), width)
         height = max(3, rows - 7)
         self.page = height - 1
-        self.scroll = max(0, min(self.scroll, max(0, len(lines) - height)))
-        shown = lines[self.scroll : self.scroll + height]
+        last = max(0, len(lines) - height)
+        self.scroll = max(0, min(self.scroll, last))
+        # Scroll positions that bring each highlighted block to the top, or into view at the end.
+        self.marks = sorted({min(i, last) for i, (_, marked) in enumerate(lines)
+                             if marked and (i == 0 or not lines[i - 1][1])})
+        shown = [f"{MARK}{text}{UNMARK}" if marked else text
+                 for text, marked in lines[self.scroll : self.scroll + height]]
         mode = "RELABEL (earlier answers hidden)  " if self.relabel else ""
         head = (f"{mode}labeled {len(self._labeled())}/{len(self.items)}   skipped {len(self.skipped)}"
                 f"   lines {self.scroll + 1}-{self.scroll + len(shown)} of {len(lines)}")
@@ -145,6 +151,10 @@ class Labeler:
                      "HOME": -10**9, "END": 10**9}
             if not typing:
                 moves |= {"k": -1, "j": 1, " ": self.page}
+            if key == TAB:  # the next highlight, then round to the first again
+                if self.marks:
+                    self.scroll = next((m for m in self.marks if m > self.scroll), self.marks[0])
+                continue
             if key not in moves:
                 return key
             self.scroll += moves[key]
@@ -165,8 +175,10 @@ class Labeler:
 
     def _help(self, item: Item) -> None:
         self.write(f"{CLEAR}Student: {rubric.student_profile()}\n\n{rubric.DEFINITIONS}\n\n"
-                   "Keys: arrows, PgUp/PgDn, j/k, space scroll. s skip, b back, z undo the last saved\n"
-                   "label, q quit (progress is saved). Esc goes back one question.\n\nAny key returns.")
+                   "Keys: arrows, PgUp/PgDn, j/k, space scroll. Tab jumps to the next highlighted line.\n"
+                   "s skip, b back, z undo the last saved label, q quit (progress is saved). Esc goes\n"
+                   "back one question. Highlights mark topics to check, not answers: read it all.\n\n"
+                   "Any key returns.")
         try:
             self.keys()
         except (StopIteration, IndexError, EOFError, KeyboardInterrupt):
@@ -184,7 +196,7 @@ class Labeler:
                     extra = (f"saved: {saved['eligible']} | {saved['deadline']} | {saved['fit']} | "
                              f"{store.sanitize(saved['reason'])}  (Enter keeps it)\n")
                 key = self._key(item, extra + "eligible? [y]es [n]o [u]nclear   "
-                                "s skip  b back  z undo  ? help  q quit").lower()
+                                "s skip  b back  z undo  Tab next highlight  ? help  q quit").lower()
                 if key in _ELIGIBLE_KEYS:
                     label["eligible"], step, self.message = _ELIGIBLE_KEYS[key], 1, ""
                 elif key == "q":

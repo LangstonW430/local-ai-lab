@@ -4,13 +4,24 @@ from __future__ import annotations
 
 import argparse
 
-from lab.tasks.internships import collector, review, split, store
+from lab.tasks.internships import collector, review, simplify, split, store
 from lab.tasks.internships.labeler import Labeler, default_keys, enable_ansi
 
 
 def _collect(args: argparse.Namespace) -> int:
     report = collector.collect(target=args.target, per_company=args.per_company, log=print)
     print(collector.format_report(report))
+    return 0
+
+
+def _simplify(args: argparse.Namespace) -> int:
+    result = simplify.add(args.add, per_company=args.per_company, log=print)
+    print(f"added {result['added']} postings from {result['companies']} companies "
+          f"(at most {result['most_per_company']} each): {result['software_data_ai']} software, "
+          f"data or AI/ML, {result['other']} other")
+    for heading, key in (("by source", "by_source"), ("roles skipped", "skipped")):
+        print(f"{heading}: " + (", ".join(f"{n} {v}" for n, v in sorted(result[key].items())) or "none"))
+    print(collector.format_report(collector.stored_report()))
     return 0
 
 
@@ -64,6 +75,11 @@ def register_cli(subparsers: argparse._SubParsersAction) -> None:
     collect.add_argument("--target", type=int, default=150, help="total postings to hold")
     collect.add_argument("--per-company", type=int, default=8)
     collect.set_defaults(func=_collect)
+
+    listed = commands.add_parser("simplify", help="add postings for roles in the Summer 2027 list")
+    listed.add_argument("--add", type=int, default=50, help="how many new postings")
+    listed.add_argument("--per-company", type=int, default=2, help="most new postings per company")
+    listed.set_defaults(func=_simplify)
 
     commands.add_parser("stats", help="counts by source and hard-case type").set_defaults(func=_stats)
 

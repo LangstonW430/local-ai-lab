@@ -7,6 +7,7 @@ whether it is worth it. Your labels are the answer key.
 
 ```
 python -m lab internships collect      # about 150 postings; safe to re-run, only adds
+python -m lab internships simplify     # 50 more, for roles in the Summer 2027 list
 python -m lab internships label        # you label; quit any time with q
 python -m lab internships split        # once, after at least 150 labels
 python -m lab internships label --relabel   # a few days later, blind second pass
@@ -36,6 +37,16 @@ vague requirements, non-intern jobs that mention interns, technical and other in
 with at most 8 per company. They are not stored, not shown while labeling and not labels.
 `internships stats` prints the totals.
 
+`internships simplify [--add 50] [--per-company 2]` adds postings for roles listed in
+[SimplifyJobs/Summer2027-Internships](https://github.com/SimplifyJobs/Summer2027-Internships)
+(`.github/scripts/listings.json`, `dev` branch). The list is used only to find roles: ones
+that are active, visible, for a 2027 term and whose URL names a Greenhouse, Lever or Ashby
+board and job id. The text comes from the feeds above, with the same limits, cleaning and
+duplicate checks; roles no longer in their feed are skipped. About 90% of what it adds are
+software, data or AI/ML roles, judged by title. The file is untrusted: its category, degree
+and sponsorship fields could hint at labels, so they are never read, stored or shown.
+Europe-hosted boards and company career pages are skipped.
+
 The text is untrusted. Terminal control sequences and invisible characters are removed
 before it is stored and again before it is displayed.
 
@@ -47,12 +58,18 @@ fit (`s`/`m`/`n`), one-line reason. Each label is saved as soon as the reason is
 | Key | Does |
 | --- | --- |
 | arrows, PgUp/PgDn, Home/End (also `j` `k` space) | scroll |
+| Tab | jump to the next highlighted line, then round to the first |
 | Esc | back one question |
 | `b` | back to the previous posting; Enter keeps its saved label |
 | `s` | skip; it returns next time |
 | `z` | delete the most recently saved label and redo it |
 | `?` | rubric and your profile |
 | `q` | quit |
+
+Lines that mention graduation dates, degree level, class year, deadlines, location, work
+authorization or years of experience are highlighted, all in one color. A highlight marks a
+topic, not an answer, and the matching is by keyword, so **read the whole posting**: it is
+always all there, and a requirement worded unusually will not be marked.
 
 Postings appear in a fixed shuffled order. The rubric in the help screen is word for word
 what the model gets (`lab/tasks/internships/rubric.py`).
@@ -66,7 +83,8 @@ Low agreement means the labels, not the model, limit what the benchmark can tell
 
 60 tune, 20 check, 70 locked, stratified on fit and eligible, the same every time for the
 same labels. It needs 150 labels; with more, 150 are sampled evenly across the strata and the
-rest belong to no split.
+rest belong to no split. You can split as soon as 150 are labeled, however many are still
+unlabeled.
 
 The split is made once. Tune and check labels are then frozen: `label` no longer offers
 those postings. Locked ids, labels and posting texts move to `locked/internships/`, which

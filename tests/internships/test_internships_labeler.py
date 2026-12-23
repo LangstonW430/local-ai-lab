@@ -1,7 +1,7 @@
 import pytest
 
 from lab.tasks.internships import review, split, store
-from lab.tasks.internships.labeler import Labeler
+from lab.tasks.internships.labeler import MARK, UNMARK, Labeler
 
 from internships_helpers import add, label, labeled_set
 
@@ -65,7 +65,8 @@ def test_scrolling_and_untrusted_text_on_screen():
     assert "lines 1-" in screens[0] and "lines 1-" not in screens[1]
     assert "done" in screens[2]
     assert "evil" not in "".join(screens)
-    assert all(s.count("\x1b") == 2 for s in screens)  # only our own clear-screen codes
+    plain = [s.replace(MARK, "").replace(UNMARK, "") for s in screens]
+    assert all(s.count("\x1b") == 2 for s in plain)  # only our own clear-screen and highlight codes
     assert any("Missing" not in s and "graduating May" in s for s in screens)
 
 

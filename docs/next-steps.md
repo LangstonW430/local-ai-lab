@@ -52,7 +52,7 @@ drive or private storage.
 
 ## 3. Label internship postings (your time)
 
-150 postings are collected. You need 150 labels.
+200 postings are collected. Label any 150; the rest are spares for ones you skip.
 
 ```powershell
 uv run python -m lab internships label
