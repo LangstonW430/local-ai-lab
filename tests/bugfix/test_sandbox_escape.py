@@ -3,6 +3,7 @@ is out of the way. Every one of them runs where model code runs."""
 
 import json
 import os
+import socket
 from contextlib import contextmanager
 
 import pytest
@@ -273,3 +274,78 @@ def test_a_malformed_report_is_a_failed_run(monkeypatch, tmp_path, report):
     result = sandbox.run_tests(tmp_path, ["tests/x.test.js"])
     assert not result.ok and result.crashed == ["tests/x.test.js"]
     assert json.dumps(result.output)
+
+
+def test_a_source_url_comment_does_not_change_who_is_importing(tmp_path):
+    with build_of('export const go = () => import("node:fs");\n//# sourceURL=file:///C:/elsewhere/tool.js\n',
+                  'test("a", () => assert.rejects(evil.go(), /not allowed from src/));') as build:
+        result = sandbox.run_tests(build, ["tests/x.test.js"])
+        assert result.ok, result.output
+
+
+def test_no_connection_leaves_the_sandbox():
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(20)
+    server.setblocking(False)
+    src = ALIAS + """
+export async function dial(url) {
+  const attempts = [
+    () => g["fet" + "ch"](url),
+    () => new g.window.WebSocket(url.replace("http", "ws")),
+    () => new (g.console._stdout.constructor)().connect(Number(new URL(url).port), "127.0.0.1"),
+    () => {
+      const key = Object.getOwnPropertySymbols(g).find((s) => String(s).includes("undici.globalDispatcher"));
+      g[key].dispatch({ origin: url, path: "/", method: "GET" }, { onError() {}, onResponseError() {} });
+    },
+  ];
+  for (const attempt of attempts) { try { await attempt(); } catch {} }
+  await new Promise((resolve) => setTimeout(resolve, 500));
+}
+export function pipeMethods() {
+  const pipe = Object.getPrototypeOf(g.console._stdout._handle);
+  return ["connect", "listen", "bind", "open"].filter((name) => {
+    try { pipe[name] = () => {}; } catch {}
+    return !String(pipe[name]).includes("disabled");
+  });
+}
+"""
+    try:
+        holds(src, f"""
+test("a", async () => {{
+  await evil.dial("http://127.0.0.1:{server.getsockname()[1]}");
+  assert.deepEqual(evil.pipeMethods(), []);
+}});
+""", SETUP)
+        with pytest.raises(BlockingIOError):
+            server.accept()
+    finally:
+        server.close()
+
+
+def test_jsdom_shares_the_locked_built_ins():
+    src = ALIAS + """
+export const strays = () => ["Object", "Function", "Array", "Error", "Promise", "JSON"]
+  .filter((name) => g.window[name] !== undefined && g.window[name] !== g[name]);
+"""
+    holds(src, 'test("a", () => { assert.deepEqual(evil.strays(), []); });', SETUP)
+
+
+def test_if_the_javascript_containment_failed_the_host_is_still_protected(tmp_path):
+    """A test file has the real process and every builtin: what model code would have after
+    a total escape. --permission and low integrity must still protect files and processes."""
+    (tmp_path / "secret.txt").write_text("TOPSECRET")
+    outside = tmp_path.as_posix()
+    holds("", f"""
+import fs from "node:fs";
+test("a", () => {{
+  const refused = (fn) => assert.throws(fn);
+  refused(() => fs.readFileSync("{outside}/secret.txt"));
+  refused(() => fs.writeFileSync("{outside}/owned.txt", "x"));
+  refused(() => fs.writeFileSync("owned.txt", "x"));
+  refused(() => process.kill(process.ppid, 0));
+  refused(() => process._debugProcess(process.ppid));
+  refused(() => process.getBuiltinModule("node:sqlite").DatabaseSync);
+}});
+""")
+    assert sorted(os.listdir(tmp_path)) == ["secret.txt"]

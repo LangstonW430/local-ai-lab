@@ -87,6 +87,13 @@ for (const object of [dns, dns.promises, dns.Resolver.prototype, dns.promises.Re
   }
 }
 lock(dgram, "createSocket");
+// console._stdout leads to the native handle class, which can open named pipes by itself.
+for (const stream of [realProcess.stdout, realProcess.stderr]) {
+  const handle = stream._handle && getPrototypeOf(stream._handle);
+  for (const name of ["connect", "connect6", "listen", "bind", "bind6", "open"]) {
+    if (handle && getOwnPropertyDescriptor(handle, name)?.configurable) lock(handle, name);
+  }
+}
 for (const name of ["fetch", "WebSocket", "EventSource"]) lock(globalThis, name);
 syncBuiltinESMExports();
 
