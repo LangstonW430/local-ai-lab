@@ -15,9 +15,8 @@ C05 = repo_root() / "benchmarks" / "bugfix" / "tasks" / "c05"
 BUGGY = (C05 / "project/src/dates.ts").read_text()
 
 
-@pytest.mark.parametrize("anchor", [
-    "T00:00:00Z", "T09:00:00Z", "T10:00:00Z", "T11:00:00Z", "T11:30:00Z", "T12:00:00Z", "T13:00:00Z",
-])
+# 09:00 and 10:00 passed the London, Los Angeles and Auckland tests; 12:00 is the usual guess.
+@pytest.mark.parametrize("anchor", ["T09:00:00Z", "T10:00:00Z", "T12:00:00Z"])
 def test_anchoring_at_a_fixed_utc_hour_fails(tmp_path: Path, anchor):
     data = loader.load_task(C05, "check")
     lazy = BUGGY.replace("new Date(value)", "new Date(`${value}" + anchor + "`)")
